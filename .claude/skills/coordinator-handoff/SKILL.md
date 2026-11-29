@@ -18,9 +18,17 @@ The argument is the OTHER session's name. The user always names it; ask one ques
 - **Give** when this session coordinates now: lanes report here, or the user says "give", "hand to", "pass to". **Take** otherwise: the user says "take over", "you are the new coordinator", or this session holds no lanes.
 - A transcript resumed in another window can show up as a second copy under an old name. The copy the user is typing in is this session.
 
-## 2a. Give: send the handoff
+## 1b. Give only: gather each lane's state first
 
-Send ONE message to the other session. Start with the tag the project's message guard requires (for example `NEEDS-USER:`). Write it so a session with no memory of this conversation can coordinate from it alone:
+The handoff is only as fresh as its lane rows, so collect them before writing:
+
+- Read each lane's own record where the project keeps one (its `project-rules.md` section for this skill names the lane tables and state file): the lane's table, its current-state row and its open asks.
+- A lane whose record is missing, older than about two hours, or doesn't say what it is doing now and what it waits on: send it one message asking for a two-line state (what it is building now, the one thing it waits on), with `notify_when_idle: true`. Wait for the replies; never fill a gap with a guess. A lane silent after one idle notice goes in the handoff as "state unknown".
+- Re-read the questions waiting on the user from the coordinator's own log, not from memory.
+
+## 2a. Give: write the handoff, then send it
+
+Write the handoff with the project's session-handoff skill (`handoff`) when it has one, so every handoff has the same sections, verified facts and open items; otherwise write the same items by hand. It must let a session with no memory of this conversation coordinate from it alone, and it must cover:
 
 1. Each lane: `name [ref]`, what it is building for the end product, its state, and the one next action expected from it.
 2. Every question waiting on the user: exact wording, the recommendation, the cost.
@@ -30,11 +38,11 @@ Send ONE message to the other session. Start with the tag the project's message 
 6. Background shells, timers or waits, with ids: stop yours and say which the other session must re-arm.
 7. Anything promised to the user.
 
-Then go to step 3, with the other session as the new address. After that, stop messaging lanes, and forward anything a lane still sends here to the new coordinator unread.
+Send ONE message to the other session, opening with the tag the project's message guard requires (for example `NEEDS-USER:`): the saved handoff's path, its TLDR block, and item 4 pasted in full. Then go to step 3, with the other session as the new address. After that, stop messaging lanes, and forward anything a lane still sends here to the new coordinator unread.
 
 ## 2b. Take: ask for the handoff
 
-Send one message to the other session with `notify_when_idle: true`, asking for items 1-7 above, and close with: "After you reply, stop messaging the lanes, and forward anything a lane still sends you to `<this name [ref]>` unread." If it points to a handoff file, read it. Wait for the reply; never invent its contents. Then go to step 3, with this session as the new address.
+Send one message to the other session with `notify_when_idle: true`, asking it to run steps 1b and 2a of this skill toward this session (fresh lane states, then the written handoff covering items 1-7), and close with: "After you reply, stop messaging the lanes, and forward anything a lane still sends you to `<this name [ref]>` unread." If it points to a handoff file, read it. Wait for the reply; never invent its contents. Then go to step 3, with this session as the new address.
 
 ## 3. Repoint the lanes
 
