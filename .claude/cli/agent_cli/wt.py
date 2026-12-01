@@ -3,6 +3,7 @@
 Naming is the coordinator's: branch feature/bd-<id>-<slug> at <main>/../<main name>-bd-<id>-<slug>.
 """
 import functools
+import concurrent.futures
 import json
 import os
 import re
@@ -73,17 +74,17 @@ def dirty(path):
     return bool(git("status", "--porcelain", cwd=path, check=False))
 
 
-def info(w, main):
-    """A list row: path, branch, bead, dirty, ahead/behind origin/main, size_kb, age_days (last commit)."""
+def info(w, main, size=True):
+    """A list row: path, branch, bead, dirty, ahead/behind origin/main, size_kb (None unless size), age_days."""
     p = w["path"]
     row = {"path": p, "branch": w["branch"], "bead": bead_of(w["branch"], bead_prefix(main)), "main": p == str(main)}
     if not os.path.isdir(p):
-        return dict(row, missing=True, dirty=False, ahead=None, behind=None, size_kb=0, age_days=None)
+        return dict(row, missing=True, dirty=False, ahead=None, behind=None, size_kb=0 if size else None, age_days=None)
     counts = git("rev-list", "--left-right", "--count", "origin/main...HEAD", cwd=p, check=False)
     behind, ahead = map(int, counts.split()) if counts else (None, None)
     ct = git("log", "-1", "--format=%ct", cwd=p, check=False)
-    du = subprocess.run(["du", "-sk", p], capture_output=True, text=True).stdout.split()
-    return dict(row, dirty=dirty(p), ahead=ahead, behind=behind, size_kb=int(du[0]) if du else 0,
+    du = subprocess.run(["du", "-sk", p], capture_output=True, text=True).stdout.split() if size else None
+    return dict(row, dirty=dirty(p), ahead=ahead, behind=behind, size_kb=(int(du[0]) if du else 0) if size else None,
                 age_days=round((time.time() - int(ct)) / 86400, 1) if ct else None)
 
 
@@ -145,11 +146,13 @@ def wt_new(a):
 
 def wt_list(a):
     main = main_root(a.repo)
-    for w in worktrees(main):
-        row = info(w, main)
-        print(json.dumps(row) if a.json else
-              f"{row['path']}  {row['branch']}  bead={row['bead']}  dirty={row['dirty']}  "
-              f"ahead={row['ahead']} behind={row['behind']}  {row['size_kb']}K  {row['age_days']}d")
+    # git/du calls are I/O-bound; map keeps order and yields each row once it and those before it are done
+    with concurrent.futures.ThreadPoolExecutor(8) as ex:
+        for row in ex.map(lambda w: info(w, main, size=a.size), worktrees(main)):
+            size = f"  {row['size_kb']}K" if a.size else ""
+            print(json.dumps(row) if a.json else
+                  f"{row['path']}  {row['branch']}  bead={row['bead']}  dirty={row['dirty']}  "
+                  f"ahead={row['ahead']} behind={row['behind']}{size}  {row['age_days']}d", flush=True)
 
 
 def merged_pr(branch, main):
@@ -235,8 +238,9 @@ def register(sub):
     p.add_argument("--existing", metavar="BRANCH", help="check out this existing branch instead of making one")
     p.add_argument("--dry-run", action="store_true", help="say what would be created, write nothing")
     p.set_defaults(func=wt_new)
-    p_list = core.subcommand(ws, "list", "each worktree: branch, bead, dirty, ahead/behind origin/main, size, age",
-                             ["agent-cli wt list", "agent-cli wt list --json"])
+    p_list = core.subcommand(ws, "list", "each worktree: branch, bead, dirty, ahead/behind origin/main, age (size with --size)",
+                             ["agent-cli wt list", "agent-cli wt list --json", "agent-cli wt list --size"])
+    p_list.add_argument("--size", action="store_true", help="also run du per worktree for size_kb (slow on many worktrees)")
     p_list.set_defaults(func=wt_list)
     p_audit = core.subcommand(ws, "audit", "read-only prune audit: biggest first, bucket merged|empty|stale|active|missing",
                               ["agent-cli wt audit", "agent-cli wt audit --json"])
