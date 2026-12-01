@@ -35,10 +35,16 @@ class TaskRepoCase(unittest.TestCase):
         target = cls.pack_dir / "harness"
         run([sys.executable, str(INSTALLER), "--commit", "HEAD", "--target", str(target)], HERE)
         cls.tarball = cls.pack_dir / "harness.tgz"
+        # The tools phase replaces any bd/dolt that is not the pinned version: give the class its own home so it never touches the machine's.
+        home = cls.pack_dir / "home"
+        home.mkdir()
+        cls.saved_env = {k: os.environ[k] for k in ("HOME", "PATH")}
+        os.environ.update(HOME=str(home), PATH=f"{home}/.local/bin:{os.environ['PATH']}")
         run(["tar", "-czf", str(cls.tarball), "-C", str(target), ".claude", "AGENTS.md"], HERE)
 
     @classmethod
     def tearDownClass(cls):
+        os.environ.update(cls.saved_env)
         shutil.rmtree(cls.pack_dir, ignore_errors=True)
 
     def setUp(self):
