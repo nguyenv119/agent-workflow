@@ -79,7 +79,7 @@ def info(w, main, size=True):
     p = w["path"]
     row = {"path": p, "branch": w["branch"], "bead": bead_of(w["branch"], bead_prefix(main)), "main": p == str(main)}
     if not os.path.isdir(p):
-        return dict(row, missing=True, dirty=False, ahead=None, behind=None, size_kb=0, age_days=None)
+        return dict(row, missing=True, dirty=False, ahead=None, behind=None, size_kb=0 if size else None, age_days=None)
     counts = git("rev-list", "--left-right", "--count", "origin/main...HEAD", cwd=p, check=False)
     behind, ahead = map(int, counts.split()) if counts else (None, None)
     ct = git("log", "-1", "--format=%ct", cwd=p, check=False)
