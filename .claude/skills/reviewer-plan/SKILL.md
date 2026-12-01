@@ -81,6 +81,14 @@ spawns must inline the checklist" already exists to prevent — apply that
 rule here too: pull this section fresh from the live file every time, never
 reuse an old brief template.
 
+#### Intent, Not this and tests (read the code each test runs)
+- [ ] Does the epic carry `## Intent` (the user's words plus the approved restatement) and `## Not this`? Either missing is CHANGES NEEDED.
+- [ ] For every Tests row, and every bead whose acceptance reads a test: open the code the test will actually execute (the test or replay script, its settings and override files, switch and env defaults, fallbacks) on `origin/main` and in each open worktree for the epic (`git worktree list`). Does every new part the Intent names reach the code path under test? A settings file, override, default-off switch or fallback that swaps a new part out is a HIT; cite file:line.
+- [ ] Is each baseline like for like: same day, same code, same inputs, same grader? Stored outputs from older code, or from a different model, are a HIT.
+- [ ] Does each test print proof that its new parts ran (effective settings, switch values, a hash), and does the acceptance fail when that proof is missing? A test whose result would look the same with a new part switched off is a HIT.
+- [ ] Does the grader or eval see everything the thing under test used (every source, every passage)? A blind spot that scores a right answer as wrong is a HIT.
+- [ ] Does any bead do, test or compare something its Not this rules out?
+
 #### Task Quality
 - [ ] Is each task self-contained? (Readable without external context)
 - [ ] Are file paths specific? (Not "somewhere in the handlers directory")
@@ -98,8 +106,9 @@ Argue each attack as if you wanted the plan to fail; drop it only when the codeb
 - **Acceptance that passes while the user is still unhappy.** For every acceptance criterion and the win condition, describe a concrete world where the check prints PASS/WIN and the user still says "that's not done." Gameable checks live here: widening an ignore/allow list, mocking the boundary, counting a proxy, a knob the worker can turn.
 - **What breaks if this ships.** For deletions, renames, and contract changes: name the surface that breaks (a route, a task, a runbook, a script named in a UI string) and whether any bead checks it.
 - **Ordering.** Is there a merge order that leaves the app broken between PRs?
+- **Intent drift.** Describe a world where every bead closes and every bar reads PASS, and the user still says "that is not what I asked for". Check it against the Intent and Not this; if the plan does not rule that world out, it is a HIT.
 
-Report one line per attack: `SURVIVED` (the plan already defeats it — cite where) or `HIT` (becomes a numbered Issue below, with the concrete fix). Any HIT on acceptance or the win condition is CHANGES NEEDED regardless of the checklist. Cap at these six plus at most two you invent for this plan — a scoping tool, not a filibuster.
+Report one line per attack: `SURVIVED` (the plan already defeats it — cite where) or `HIT` (becomes a numbered Issue below, with the concrete fix). Any HIT on acceptance, intent drift or the win condition is CHANGES NEEDED regardless of the checklist. Cap at these seven plus at most two you invent for this plan — a scoping tool, not a filibuster.
 
 ## Report Your Outcome
 
