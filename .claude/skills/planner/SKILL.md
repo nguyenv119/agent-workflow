@@ -71,8 +71,21 @@ This is collaborative. Do NOT silently make decisions — discuss with the user.
    - Tradeoffs (simplicity vs. flexibility, etc.)
 4. Point out risks and tradeoffs proactively — don't wait to be asked
 5. Iterate until you and the user agree on the approach
+5a. **Intent and Not this — the user approves both before anything is filed.** Start from the user's own words in this conversation (and any earlier session or plan they point to), not from your summary of them.
+   - **Intent:** quote the user's words that state the goal, then restate it in one plain sentence: what the epic must prove or change, and which new parts carry it.
+   - **Not this:** list what the epic is not and what each test is not: the nearby work it does not do, the settings and inputs a test must not run on, the baselines it must not compare against, the shortcuts that would meet a bar without meeting the intent, plus every misstep the user names. Ask the user what else to add; keep asking until they have nothing new.
+   - Show both to the user and get an explicit yes on each. Their corrections are written verbatim into the plan.
 6. **Agree the win-condition** — settle the high-level success outcome with the user ("done means X is observable, unattended"). You turn it into a runnable eval in Phase 3; here, just lock the outcome.
-7. Write the agreed plan to the plan file, then use ExitPlanMode for approval
+7. Write the agreed plan to the plan file, then use ExitPlanMode for approval. The plan file opens with these four sections, in this order, before anything else:
+
+   ```markdown
+   ## Intent        <the user's words, quoted> + <one-sentence restatement the user approved>
+   ## Not this      <one line each: what the epic and its tests are not; the user's named missteps>
+   ## Tests         | Test | Runs on (code and commit, command, files it executes) | New parts that must be ON | Baseline (same day, same code, same inputs, same grader) | Bar | Proof it ran (what the result prints: effective settings, switch values, a hash) |
+   ## Builds        <one line each: what it changes, which files, which Tests row it serves>
+   ```
+
+   Every Tests row must exercise a new part the Intent names. A test whose result would look the same with that part switched off is not a test of the intent; fix it before writing the plan.
 
 ### Phase 3 — File Issues
 
@@ -83,7 +96,7 @@ After the user approves the plan:
    bd create "Epic title" -t epic -p <priority> --json
    ```
 
-   Then write the **`## Win Condition`** block (from the win-condition skill) onto the epic body. The eval itself is **not** a filed subtask — it is local loop scaffolding the coordinator authors at run time under the outer `.claude/loop-evals/<epic-id>/` (rule R2), never committed and never a PR. Do not create a "Build the eval harness" bead or make subtasks depend on one.
+   Then copy the plan's **`## Intent`** and **`## Not this`** sections onto the epic body word for word, and write the **`## Win Condition`** block (from the win-condition skill) onto the epic body. The eval itself is **not** a filed subtask — it is local loop scaffolding the coordinator authors at run time under the outer `.claude/loop-evals/<epic-id>/` (rule R2), never committed and never a PR. Do not create a "Build the eval harness" bead or make subtasks depend on one.
 
 2. Create subtasks with proper dependencies:
    ```bash
@@ -101,6 +114,7 @@ After the user approves the plan:
 - **Test scaffolding pointer**: name the package's shared test-helper location (quality.md §I table) the implementer must import from — and never plan a consolidation that violates §I's owner rule (call sites must get shorter or vanish into a global setup file)
 - **Implementation steps**: Numbered, specific actions
 - **Example**: Show before → after transformation when applicable
+- **Intent link**: which Tests row of the plan this bead serves or reads; for a bead whose acceptance reads a test, that row's new parts and its proof-it-ran line, so the acceptance fails when the proof is missing
 - **Real acceptance**: a runnable pass/fail for this bead **against reality, not mocks** (bead-level R1) — a live API/model call, real corpus data, or a real dev-DB integration, naming the observable it asserts (the actual values/counts/shape). The coordinator runs this *before* the approval gate and records its output as **evidence**; mocks/unit tests are the CI gate, never the acceptance bar (see `standards/quality.md` §H). Tier by risk — standard beads may lean on reviewers + quality gates, but the acceptance bar is still a real check; **risky beads (DB schema/migrations, shared infra, prod-affecting) REQUIRE a runnable real check — for schema, "applies from-zero on real Postgres" (CI migration-check), never a local `db:verify` on already-migrated state** (see the win-condition skill's "Bead-level acceptance").
 
 <!-- few-shot: planner-bead-example-filled -->
@@ -131,7 +145,7 @@ SKILL: Read and follow .claude/skills/reviewer-plan/SKILL.md
 EPIC: <epic-id>
 ```
 
-The reviewer checks the filed issues against the codebase for architectural issues, duplication risks, missing tasks, and dependency correctness — and confirms the epic's `## Win Condition` is present and **measurable** (a positive runnable check, not absence-of-errors).
+The reviewer checks the filed issues against the codebase for architectural issues, duplication risks, missing tasks, and dependency correctness; checks every test against the Intent and Not this by reading the code the test will actually run; and confirms the epic's `## Win Condition` is present and **measurable** (a positive runnable check, not absence-of-errors).
 
 **Handle reviewer feedback:**
 - Present findings to the user
@@ -149,6 +163,12 @@ test docstrings in `standards/quality.md` §B (what · proof · why · what brea
 Format, exactly:
 
 ```
+## Intent, in plain words
+<one sentence: what the epic proves or changes, as the user approved it>
+
+## Not this
+- <one line each, from the plan's Not this>
+
 ## Win condition, in plain words
 <one or two sentences: the observable end state a fresh, unattended run must reach, and the fail control>
 
@@ -178,6 +198,6 @@ last message of `/plan`, before the `/work` suggestion.
 - ❌ Write implementation code
 - ❌ Create worktrees or branches
 - ❌ Make architecture decisions without discussing with the user
-- ❌ File issues before the user approves the plan
+- ❌ File issues before the user approves the plan, its Intent and its Not this
 - ❌ Skip codebase exploration (guessing at patterns leads to bad plans)
 - ❌ Create vague subtasks ("implement the feature") — be specific
