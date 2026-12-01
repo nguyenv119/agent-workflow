@@ -3,6 +3,7 @@
 Naming is the coordinator's: branch feature/bd-<id>-<slug> at <main>/../<main name>-bd-<id>-<slug>.
 """
 import functools
+import concurrent.futures
 import json
 import os
 import re
@@ -145,12 +146,13 @@ def wt_new(a):
 
 def wt_list(a):
     main = main_root(a.repo)
-    for w in worktrees(main):
-        row = info(w, main, size=a.size)
-        size = f"  {row['size_kb']}K" if a.size else ""
-        print(json.dumps(row) if a.json else
-              f"{row['path']}  {row['branch']}  bead={row['bead']}  dirty={row['dirty']}  "
-              f"ahead={row['ahead']} behind={row['behind']}{size}  {row['age_days']}d", flush=True)
+    # git/du calls are I/O-bound; map keeps order and yields each row once it and those before it are done
+    with concurrent.futures.ThreadPoolExecutor(8) as ex:
+        for row in ex.map(lambda w: info(w, main, size=a.size), worktrees(main)):
+            size = f"  {row['size_kb']}K" if a.size else ""
+            print(json.dumps(row) if a.json else
+                  f"{row['path']}  {row['branch']}  bead={row['bead']}  dirty={row['dirty']}  "
+                  f"ahead={row['ahead']} behind={row['behind']}{size}  {row['age_days']}d", flush=True)
 
 
 def merged_pr(branch, main):
