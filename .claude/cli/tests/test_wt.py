@@ -233,8 +233,14 @@ class List(WtCase):
         row = rows[str(self.path)]
         self.assertEqual((row["bead"], row["branch"], row["dirty"], row["ahead"], row["behind"]),
                          ("42", self.branch, True, 1, 0))
-        self.assertIsInstance(row["size_kb"], int)
+        self.assertIsNone(row["size_kb"])  # no du without --size
         self.assertIn(str(self.p), rows)
+
+    def test_list_size_flag_computes_size(self):
+        """`wt list --size` runs du, so size_kb is an int."""
+        self.new()
+        rows = [json.loads(ln) for ln in self.wt("list", "--json", "--size").stdout.splitlines()]
+        self.assertTrue(all(isinstance(r["size_kb"], int) for r in rows))
 
     def test_bead_id_parse_strips_the_prefix_then_takes_one_token(self):
         """The id is [<prefix>-]<token>[.n...]: all-letter hash ids and dotted child ids survive after the prefix.
