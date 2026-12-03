@@ -89,6 +89,21 @@ reuse an old brief template.
 - [ ] Does the grader or eval see everything the thing under test used (every source, every passage)? A blind spot that scores a right answer as wrong is a HIT.
 - [ ] Does any bead do, test or compare something its Not this rules out?
 
+#### One goal, one epic (run the commands, never trust the plan's own line)
+```bash
+bd list --type epic --status open,in_progress,blocked --json --limit 0
+bd list --status open,in_progress,blocked --json --limit 0
+```
+- [ ] Does another open epic serve the same goal or the same part of the product, hold a stuck or blocked bead this
+      plan fixes or re-plans, or make something a bead here reads? If this plan opened a new epic beside it, that is a
+      HIT: the fix is to move the beads under the existing epic and amend its Intent, Not this and Win Condition.
+- [ ] Does any bead here repeat an open bead elsewhere (same done-when, same files)? A HIT: rewrite or link the old
+      bead instead of filing a twin.
+- [ ] Does each bead that reads another epic's or another bead's output have a `bd dep` link to it?
+- [ ] On an amended epic: does each changed section carry a dated `Changed <date>:` line, and is each bead the new
+      plan replaces closed with `replaced by <id>`?
+Any HIT here is CHANGES NEEDED. Report the epics you checked on the `Existing epics:` line.
+
 #### Task Quality
 - [ ] Is each task self-contained? (Readable without external context)
 - [ ] Are file paths specific? (Not "somewhere in the handlers directory")
@@ -118,6 +133,7 @@ Report one line per attack: `SURVIVED` (the plan already defeats it — cite whe
 PLAN REVIEW RESULT: APPROVED
 Epic: <epic-id>
 Tasks reviewed: <count>
+Existing epics: <ids checked, and whether each overlaps>
 Notes: <any observations, or "None">
 ```
 
@@ -140,6 +156,7 @@ Notes: .5 fits Quick (one skill file, docs only).
 PLAN REVIEW RESULT: CHANGES NEEDED
 Epic: <epic-id>
 Tasks reviewed: <count>
+Existing epics: <ids checked, and whether each overlaps>
 Issues:
 1. <specific issue — which task, what's wrong, what should change>
 2. <additional issues>

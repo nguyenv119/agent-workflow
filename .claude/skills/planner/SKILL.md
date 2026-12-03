@@ -43,7 +43,27 @@ Before proposing anything, understand the landscape.
    confirmed facts, what's still open, and any matching knowledge-base
    entries it found — is what you use next.
 
-3. Identify:
+3. **Existing epic check (required, before any design).** One goal lives in one epic, so its dependency chain
+   stays in one place and no bead is filed twice. List what is already open:
+   ```bash
+   bd list --type epic --status open,in_progress,blocked --json --limit 0
+   bd list --parent <epic-id> --all --json      # for each epic that touches the same goal, area or files
+   ```
+   An open epic **overlaps** when any of these hold: it serves the same goal or the same part of the product; one of
+   its beads is stuck, blocked or failing and this plan is the fix or the re-plan; or a bead you are about to plan
+   would read a file, table, change or result one of its beads makes. Then **amend that epic, never open a new one**:
+   - rewrite its `## Intent`, `## Not this` and `## Win Condition` in place, with a dated `Changed <date>: <why>` line
+     under each section you change (the old text stays readable in the line, never silently replaced);
+   - file new beads with `--parent <that epic>`; rewrite a stuck bead's description and acceptance instead of filing a
+     twin; close a bead the new plan replaces with `--reason "replaced by <new id>: <why>"`;
+   - link each new bead to the existing beads it reads from (`bd dep add <new> <existing>`).
+   Open a new epic only when no open epic overlaps. Either way the plan file names the result in its
+   `## Existing epic` line: `<id> amended (<why it overlaps>)` or `none overlaps (checked: <ids>)`.
+   <!-- few-shot: planner-existing-epic-filled -->
+   GOOD: `## Existing epic: app-42 amended (bead .3 stuck on the importer; the re-plan replaces .3 with .7 and .8, and .8 reads .2's table)`
+   BAD: a new epic app-51 "Importer, take 2" beside app-42, with its own copy of app-42.2. Why: two epics now hold one
+   goal, app-42 stays open with a dead bead, and app-51's table bead duplicates .2.
+4. Identify:
    - Tradeoffs and design decisions that need user input
    - Risks and potential pitfalls
    - Open questions
@@ -76,9 +96,10 @@ This is collaborative. Do NOT silently make decisions — discuss with the user.
    - **Not this:** list what the epic is not and what each test is not: the nearby work it does not do, the settings and inputs a test must not run on, the baselines it must not compare against, the shortcuts that would meet a bar without meeting the intent, plus every misstep the user names. Ask the user what else to add; keep asking until they have nothing new.
    - Show both to the user and get an explicit yes on each. Their corrections are written verbatim into the plan.
 6. **Agree the win-condition** — settle the high-level success outcome with the user ("done means X is observable, unattended"). You turn it into a runnable eval in Phase 3; here, just lock the outcome.
-7. Write the agreed plan to the plan file, then use ExitPlanMode for approval. The plan file opens with these four sections, in this order, before anything else:
+7. Write the agreed plan to the plan file, then use ExitPlanMode for approval. The plan file opens with these five sections, in this order, before anything else:
 
    ```markdown
+   ## Existing epic <id> amended (<why it overlaps>) | none overlaps (checked: <ids>)   (Phase 1 step 3)
    ## Intent        <the user's words, quoted> + <one-sentence restatement the user approved>
    ## Not this      <one line each: what the epic and its tests are not; the user's named missteps>
    ## Tests         | Test | Runs on (code and commit, command, files it executes) | New parts that must be ON | Baseline (same day, same code, same inputs, same grader) | Bar | Proof it ran (what the result prints: effective settings, switch values, a hash) |
@@ -91,7 +112,8 @@ This is collaborative. Do NOT silently make decisions — discuss with the user.
 
 After the user approves the plan:
 
-1. Create the epic if one doesn't exist:
+1. Use the epic named in the plan's `## Existing epic` line: amend it as Phase 1 step 3 says
+   (`bd update <epic-id> --description ...`). Only when that line says `none overlaps`, create one:
    ```bash
    bd create "Epic title" -t epic -p <priority> --json
    ```
