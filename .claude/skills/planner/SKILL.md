@@ -105,7 +105,7 @@ This is collaborative. Do NOT silently make decisions — discuss with the user.
    ## Tests         | Test | Runs on (code and commit, command, files it executes) | New parts that must be ON | Baseline (same day, same code, same inputs, same grader) | Bar | Proof it ran (what the result prints: effective settings, switch values, a hash) |
    ## Results folder   <the project's results folder>/<plan id>/   (each bead writes <plan id>/<bead id>/)
    ## Step checks   | Step (Builds line) | What it must show it did | Command(s) | Script or tool, path | What it prints | Result file |
-   ## Builds        <one line each: what it changes, which files, which Tests row it serves>
+   ## Builds        <one line each, numbered B1, B2, ...: what it changes, which files, which Tests row it serves>
    ```
 
    Every Tests row must exercise a new part the Intent names. A test whose result would look the same with that part switched off is not a test of the intent; fix it before writing the plan.
@@ -117,7 +117,7 @@ This is collaborative. Do NOT silently make decisions — discuss with the user.
    - **Result file**: under `<plan id>/<bead id>/` in the results folder, under 1 MB; a large log stays where it was written and the result file names its path.
    - Under the table, a `Before (run <date>):` line per row: what it printed during planning (it must show the step is not done), or why it cannot run yet.
 
-   The results folder is where the next session looks first: a bead reads its plan's folder before it starts, so it does not redo a measurement an earlier bead already made. The project's rules name the folder; with none named, use `.claude/results/` in the outer, uncommitted folder.
+   The results folder is where the next session looks first: a bead reads its plan's folder before it starts, so it does not redo a measurement an earlier bead already made. The project's rules name the folder; with none named, use `.claude/results/` and add it to `.gitignore`. `<plan id>` is the epic id once filed (the plan file's name until then); `<bead id>` stays a placeholder in the plan and is filled in when Phase 3 files the bead.
 
    <!-- few-shot: planner-step-check-filled -->
    GOOD: `| B2 drop duplicate rows in the CSV importer | how many rows each rule dropped, and which | `node scripts/import-report.mjs --file fixtures/june.csv --json` | scripts/import-report.mjs (added by this bead) | rows in, rows kept, rows dropped per rule, 5 dropped row ids per rule | <plan id>/<bead id>/dedupe.json |`
