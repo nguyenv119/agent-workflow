@@ -91,9 +91,9 @@ reuse an old brief template.
 
 #### Step checks and the results folder (planner Phase 2 step 7)
 - [ ] Does the plan name its `## Results folder`, and does every Builds line that adds or changes behaviour have a `## Step checks` row with a pasted command, the script or tool's path, and a Before line showing the step is not done yet (or why it cannot run yet)? A missing row, a command that cannot run as written, a row with no tool path, or no Before line is a HIT.
-- [ ] Does each Step check print what its step did, read from the data the step produced (counts per unit, the inputs and settings it used)? A check that prints only a final score, or reads back the step's own log line or summary, is a HIT: it looks the same whether the step worked or not.
+- [ ] Does each Step check print what its step did, read from the data the step produced (counts per unit, the inputs and settings it used with where each value came from, what each compared variant ran)? A check that prints only a final score, or reads back the step's own log line or summary, is a HIT: it looks the same whether the step worked or not.
 - [ ] Does each Step check's result file sit under `<results folder>/<plan id>/<bead id>/`? A result anywhere else (`/tmp`, a committed path, another plan's folder) is a HIT.
-- [ ] Does each bead carry its Step check and results field: its row pasted, its results subfolder, and the one-line note (`<headline number> - <result file path>`)? A bead missing any of the three is a HIT.
+- [ ] Does each bead carry its Step check and results field: its row pasted, its results subfolder spelled out in full, and the one-line note (`<headline number> - <result file path>`)? A bead missing any of the three is a HIT.
 
 #### One goal, one epic (run the commands, never trust the plan's own line)
 ```bash
