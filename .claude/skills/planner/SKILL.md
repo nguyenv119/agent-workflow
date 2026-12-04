@@ -96,17 +96,32 @@ This is collaborative. Do NOT silently make decisions — discuss with the user.
    - **Not this:** list what the epic is not and what each test is not: the nearby work it does not do, the settings and inputs a test must not run on, the baselines it must not compare against, the shortcuts that would meet a bar without meeting the intent, plus every misstep the user names. Ask the user what else to add; keep asking until they have nothing new.
    - Show both to the user and get an explicit yes on each. Their corrections are written verbatim into the plan.
 6. **Agree the win-condition** — settle the high-level success outcome with the user ("done means X is observable, unattended"). You turn it into a runnable eval in Phase 3; here, just lock the outcome.
-7. Write the agreed plan to the plan file, then use ExitPlanMode for approval. The plan file opens with these five sections, in this order, before anything else:
+7. Write the agreed plan to the plan file, then use ExitPlanMode for approval. The plan file opens with these seven sections, in this order, before anything else:
 
    ```markdown
    ## Existing epic <id> amended (<why it overlaps>) | none overlaps (checked: <ids>)   (Phase 1 step 3)
    ## Intent        <the user's words, quoted> + <one-sentence restatement the user approved>
    ## Not this      <one line each: what the epic and its tests are not; the user's named missteps>
    ## Tests         | Test | Runs on (code and commit, command, files it executes) | New parts that must be ON | Baseline (same day, same code, same inputs, same grader) | Bar | Proof it ran (what the result prints: effective settings, switch values, a hash) |
-   ## Builds        <one line each: what it changes, which files, which Tests row it serves>
+   ## Results folder   <the project's results folder>/<plan id>/   (each bead writes <plan id>/<bead id>/)
+   ## Step checks   | Step (Builds line) | What it must show it did | Command(s) | Script or tool, path | What it prints | Result file |
+   ## Builds        <one line each, numbered B1, B2, ...: what it changes, which files, which Tests row it serves>
    ```
 
    Every Tests row must exercise a new part the Intent names. A test whose result would look the same with that part switched off is not a test of the intent; fix it before writing the plan.
+
+   **Step checks: every new step prints what it did.** A Tests row says whether the whole plan worked; a Step checks row says what one step actually did, so a wrong turn shows up at that step instead of being rediscovered later from a final score. One row per Builds line that adds or changes behaviour:
+   - **Command(s)**: pasted and runnable as written; several are fine when one step needs them.
+   - **Script or tool, path**: the existing script, CLI or query it runs, with its path. When nothing prints the fact yet, the check is a small script the bead itself adds, and the row names its path.
+   - **What it prints**: what the step did, read from the data it produced: counts per unit it works on (per file, per group, per run) and the inputs and settings it actually used. Never only a final score, and never the step's own log line or summary of itself.
+   - **Result file**: under `<plan id>/<bead id>/` in the results folder, under 1 MB; a large log stays where it was written and the result file names its path.
+   - Under the table, a `Before (run <date>):` line per row: what it printed during planning (it must show the step is not done), or why it cannot run yet.
+
+   The results folder is where the next session looks first: a bead reads its plan's folder before it starts, so it does not redo a measurement an earlier bead already made. The project's rules name the folder; with none named, use `.claude/results/` and add it to `.gitignore`. `<plan id>` is the epic id once filed (the plan file's name until then); `<bead id>` stays a placeholder in the plan and is filled in when Phase 3 files the bead.
+
+   <!-- few-shot: planner-step-check-filled -->
+   GOOD: `| B2 drop duplicate rows in the CSV importer | how many rows each rule dropped, and which | `node scripts/import-report.mjs --file fixtures/june.csv --json` | scripts/import-report.mjs (added by this bead) | rows in, rows kept, rows dropped per rule, 5 dropped row ids per rule | <plan id>/<bead id>/dedupe.json |`
+   BAD: `| B2 drop duplicate rows | it works | `npm test` | the test runner | "accuracy 0.82" / the importer's own "dedupe done" line | /tmp/out.txt |`. Why: a score and the step's own claim look the same whether the rule dropped 3 rows or 3,000, and /tmp is outside the plan's folder, so the next session cannot find it.
 
 ### Phase 3 — File Issues
 
@@ -137,6 +152,7 @@ After the user approves the plan:
 - **Implementation steps**: Numbered, specific actions
 - **Example**: Show before → after transformation when applicable
 - **Intent link**: which Tests row of the plan this bead serves or reads; for a bead whose acceptance reads a test, that row's new parts and its proof-it-ran line, so the acceptance fails when the proof is missing
+- **Step check and results**: the plan's Step checks row(s) this bead owns, pasted whole (commands, tool and path, what it prints, Before line); first read `<results folder>/<plan id>/` for earlier beads' results; write this bead's results to `<results folder>/<plan id>/<bead id>/`; when done, add one note line to the bead: `<headline number> - <result file path>`
 - **Real acceptance**: a runnable pass/fail for this bead **against reality, not mocks** (bead-level R1) — a live API/model call, real corpus data, or a real dev-DB integration, naming the observable it asserts (the actual values/counts/shape). The coordinator runs this *before* the approval gate and records its output as **evidence**; mocks/unit tests are the CI gate, never the acceptance bar (see `standards/quality.md` §H). Tier by risk — standard beads may lean on reviewers + quality gates, but the acceptance bar is still a real check; **risky beads (DB schema/migrations, shared infra, prod-affecting) REQUIRE a runnable real check — for schema, "applies from-zero on real Postgres" (CI migration-check), never a local `db:verify` on already-migrated state** (see the win-condition skill's "Bead-level acceptance").
 
 <!-- few-shot: planner-bead-example-filled -->
@@ -197,6 +213,7 @@ Format, exactly:
 ## Beads
 1. **<bead id> <short name>.** <one sentence: what it does>
    - Proof: <one sentence: the real check that says it is done, against the real system, not mocks>
+   - Check: <one sentence: what its step check prints and where the result lands>
    - Why: <one sentence: the need it answers, pointing at the verified fact that showed the gap>
    - Without it: <one sentence: what concretely goes wrong or stays manual>
 2. ...
