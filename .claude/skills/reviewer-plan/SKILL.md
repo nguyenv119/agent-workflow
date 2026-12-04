@@ -89,7 +89,13 @@ reuse an old brief template.
 - [ ] Does the grader or eval see everything the thing under test used (every source, every passage)? A blind spot that scores a right answer as wrong is a HIT.
 - [ ] Does any bead do, test or compare something its Not this rules out?
 
-#### Step checks and the results folder (planner Phase 2 step 7)
+#### How we test (planner Phase 2 steps 5b and 7)
+- [ ] Does the plan carry a `## How we test` table (test, what it proves, runs alongside, how many at once, rough time, cost cap) and a `Machine limit:` line? Either missing is a HIT.
+- [ ] Do tests that do not depend on each other start together? Independent tests run one after another with no stated reason is a HIT; so is a "how many at once" above the machine limit.
+- [ ] Does the plan follow the defaults (test right away once built, one background job and output folder per input set, each run prints its settings and commit, the locked final set opened only by the final score), or say why a row does not?
+
+#### Step checks and the results folder (planner Phase 2 step 7) — reminders, not blockers
+These lines remind the planner that step checks matter; the user decides which ones are worth running. Report each miss under `Questions for the user:` in the report. A miss here never makes CHANGES NEEDED on its own, and a plan whose checks are present but could be tighter gets no finding at all.
 - [ ] Does the plan name its `## Results folder`, and does every Builds line that adds or changes behaviour have a `## Step checks` row with a pasted command, the script or tool's path, and a Before line showing the step is not done yet (or why it cannot run yet)? A missing row, a command that cannot run as written, a row with no tool path, or no Before line is a HIT.
 - [ ] Does each Step check print what its step did, read from the data the step produced (counts per unit, the inputs and settings it used with where each value came from, what each compared variant ran)? A check that prints only a final score, or reads back the step's own log line or summary, is a HIT: it looks the same whether the step worked or not.
 - [ ] Does each Step check's result file sit under `<results folder>/<plan id>/<bead id>/`? A result anywhere else (`/tmp`, a committed path, another plan's folder) is a HIT.
@@ -140,6 +146,7 @@ PLAN REVIEW RESULT: APPROVED
 Epic: <epic-id>
 Tasks reviewed: <count>
 Existing epics: <ids checked, and whether each overlaps>
+Questions for the user: <step-check misses, one line each, or "None">
 Notes: <any observations, or "None">
 ```
 
