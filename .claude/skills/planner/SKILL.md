@@ -121,7 +121,7 @@ This is collaborative. Do NOT silently make decisions — discuss with the user.
 
    <!-- few-shot: planner-step-check-filled -->
    GOOD: `| B2 drop duplicate rows in the CSV importer | how many rows each rule dropped, and which | `node scripts/import-report.mjs --file fixtures/june.csv --json` | scripts/import-report.mjs (added by this bead) | rows in, rows kept, rows dropped per rule, 5 dropped row ids per rule | <plan id>/<bead id>/dedupe.json |`
-   BAD: `| B2 drop duplicate rows | it works | pnpm test | vitest | "accuracy 0.82" / the importer's own "dedupe done" line | /tmp/out.txt |`. Why: a score and the step's own claim look the same whether the rule dropped 3 rows or 3,000, and /tmp is outside the plan's folder, so the next session cannot find it.
+   BAD: `| B2 drop duplicate rows | it works | `npm test` | the test runner | "accuracy 0.82" / the importer's own "dedupe done" line | /tmp/out.txt |`. Why: a score and the step's own claim look the same whether the rule dropped 3 rows or 3,000, and /tmp is outside the plan's folder, so the next session cannot find it.
 
 ### Phase 3 — File Issues
 
