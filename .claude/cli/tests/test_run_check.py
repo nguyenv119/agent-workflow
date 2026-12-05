@@ -19,6 +19,8 @@ FAKE_BD = r"""#!/usr/bin/env python3
 import json, os, sys
 d = os.environ["FAKE_BD_DIR"]
 a = sys.argv[1:]
+if os.environ.get("BD_NEEDS") and not os.getcwd().startswith(os.environ["BD_NEEDS"]):
+    sys.exit("bd: no beads database here")
 if os.path.exists(os.path.join(d, "down")):
     sys.exit("bd: database unreachable")
 item = json.load(open(os.path.join(d, "item.json")))
@@ -52,7 +54,7 @@ class RunCheck(unittest.TestCase):
         g("update-ref", "refs/remotes/origin/main", "HEAD")
         self.env = dict(os.environ, PATH=f"{self.tmp / 'bin'}:{os.environ['PATH']}", FAKE_BD_DIR=str(self.tmp),
                         OLD=OLD)
-        for k in ("RUN_CHECK_ITEM", "RUN_CHECK_ACCEPT", "RUN_CHECK_ROUTE"):
+        for k in ("RUN_CHECK_ITEM", "RUN_CHECK_ACCEPT", "RUN_CHECK_ROUTE", "RUN_CHECK_DIR", "BD_NEEDS"):
             self.env.pop(k, None)
 
     def cli(self, *cmd, extra=()):
@@ -60,10 +62,10 @@ class RunCheck(unittest.TestCase):
                            capture_output=True, text=True, cwd=self.repo, env=self.env)
         return r.returncode, (json.loads(r.stdout) if r.stdout.strip() else r.stderr)
 
-    def hook(self, command):
+    def hook(self, command, cwd=None):
         r = subprocess.run([sys.executable, str(HOOK)], capture_output=True, text=True, env=self.env,
                            input=json.dumps({"tool_name": "Bash", "tool_input": {"command": command},
-                                             "cwd": str(self.repo)}))
+                                             "cwd": str(cwd or self.repo)}))
         return r.returncode, r.stderr
 
     def notes(self):
@@ -106,6 +108,22 @@ class RunCheck(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("--fresh missing from the command", err)
         self.assertEqual(self.notes(), "")
+
+    def test_hook_runs_bd_in_the_cd_target(self):
+        """From a folder with no beads db, a leading `cd <repo>` is where bd runs: the item-specific answer."""
+        self.env["BD_NEEDS"] = str(self.repo)
+        code, err = self.hook(f"cd {self.repo} && npx tsx scripts/score.ts --set a --max-usd 5 --json", cwd=self.tmp)
+        self.assertEqual(code, 2)
+        self.assertIn("--fresh missing from the command", err)
+        code, err = self.hook("npx tsx scripts/score.ts --set a --max-usd 5 --json", cwd=self.tmp)
+        self.assertIn("could not run", err)
+
+    def test_hook_outside_a_checkout_uses_run_check_dir(self):
+        """Event cwd outside any git checkout and no cd: $RUN_CHECK_DIR is where bd and git run."""
+        self.env.update(BD_NEEDS=str(self.repo), RUN_CHECK_DIR=str(self.repo))
+        code, err = self.hook("npx tsx scripts/score.ts --set a --max-usd 5 --json", cwd=self.tmp)
+        self.assertEqual(code, 2)
+        self.assertIn("--fresh missing from the command", err)
 
     def test_hook_accept_switch_is_ignored(self):
         """No run-anyway: RUN_CHECK_ACCEPT (command or env) still refuses, writes no note, and names the route."""
