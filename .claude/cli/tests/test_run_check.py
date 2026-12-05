@@ -1,0 +1,149 @@
+"""Tests for `agent-cli run check` and the run_plan_guard.py hook: a fake `bd` on PATH serving a fixture item,
+a real git repo whose origin/main is the merged code."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from helpers import CLAUDE
+
+HOOK = CLAUDE / "hooks" / "run_plan_guard.py"
+BIN = CLAUDE / "bin" / "agent-cli"
+DESC = ("Run it as `npx tsx scripts/score.ts --set <s> --fresh --max-usd 5 --json`, wrapped in "
+        "`agent-cli lock acquire slots --slots 4` and with `--fresh` on.")
+OLD = "Run it as `npx tsx scripts/score.ts --set <s> --max-usd 5`."
+FAKE_BD = r"""#!/usr/bin/env python3
+import json, os, sys
+d = os.environ["FAKE_BD_DIR"]
+a = sys.argv[1:]
+if os.path.exists(os.path.join(d, "down")):
+    sys.exit("bd: database unreachable")
+item = json.load(open(os.path.join(d, "item.json")))
+if a[0] == "show":
+    print(json.dumps([item]))
+elif a[0] == "list":
+    print(json.dumps([item]))
+elif a[0] == "history":
+    print(json.dumps([{"CommitDate": "2026-12-05T13:00:00Z", "Issue": item},
+                      {"CommitDate": "2026-12-05T11:00:00Z", "Issue": dict(item, description=os.environ["OLD"])}]))
+elif a[0] == "update":
+    open(os.path.join(d, "notes.log"), "a").write(a[a.index("--append-notes") + 1] + "\n")
+"""
+
+
+class RunCheck(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        (self.tmp / "bin").mkdir()
+        (self.tmp / "bin" / "bd").write_text(FAKE_BD)
+        (self.tmp / "bin" / "bd").chmod(0o755)
+        (self.tmp / "item.json").write_text(json.dumps(
+            {"id": "proj-7", "status": "in_progress", "description": DESC, "acceptance_criteria": ""}))
+        self.repo = self.tmp / "repo"
+        g = lambda *a: subprocess.run(["git", "-C", str(self.repo), *a], check=True, capture_output=True)
+        self.repo.mkdir()
+        g("init", "-q", "-b", "main")
+        (self.repo / "score.ts").write_text('opts("--set", "--max-usd", "--json")\n')
+        g("add", ".")
+        g("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "x")
+        g("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.env = dict(os.environ, PATH=f"{self.tmp / 'bin'}:{os.environ['PATH']}", FAKE_BD_DIR=str(self.tmp),
+                        OLD=OLD)
+        for k in ("RUN_CHECK_ITEM", "RUN_CHECK_ACCEPT"):
+            self.env.pop(k, None)
+
+    def cli(self, *cmd, extra=()):
+        r = subprocess.run([sys.executable, str(BIN), "run", "check", "proj-7", "--json", *extra, "--", *cmd],
+                           capture_output=True, text=True, cwd=self.repo, env=self.env)
+        return r.returncode, (json.loads(r.stdout) if r.stdout.strip() else r.stderr)
+
+    def hook(self, command):
+        r = subprocess.run([sys.executable, str(HOOK)], capture_output=True, text=True, env=self.env,
+                           input=json.dumps({"tool_name": "Bash", "tool_input": {"command": command},
+                                             "cwd": str(self.repo)}))
+        return r.returncode, r.stderr
+
+    def notes(self):
+        p = self.tmp / "notes.log"
+        return p.read_text() if p.exists() else ""
+
+    def test_script_file_expanded_and_every_difference_named(self):
+        """A wrapper script is read one level; missing, extra and not-in-code flags are all named; lock line ignored."""
+        (self.repo / "go.sh").write_text("agent-cli lock acquire slots --pid $$\n"
+                                         "npx tsx scripts/score.ts --set $1 --max-usd $2 --dry --out x  # run\n")
+        code, r = self.cli("bash", "go.sh", "a", "5", "--json")
+        self.assertEqual(code, 1)
+        self.assertEqual(r["differences"], ["--fresh missing from the command", "--json missing from the command",
+                                            "--dry extra (in no planned command)",
+                                            "--out extra (in no planned command)",
+                                            "--fresh absent from merged code"])
+
+    def test_matching_command_exits_0(self):
+        """Every required flag (span flags plus bare flag spans) present: exit 0, no differences."""
+        (self.repo / "score.ts").write_text("--set --max-usd --json --fresh\n")
+        subprocess.run(["git", "-C", str(self.repo), "-c", "user.email=t@t", "-c", "user.name=t", "commit",
+                        "-qam", "y"], check=True)
+        subprocess.run(["git", "-C", str(self.repo), "update-ref", "refs/remotes/origin/main", "HEAD"], check=True)
+        code, r = self.cli("npx tsx scripts/score.ts --set a --fresh --max-usd 5 --json")
+        self.assertEqual((code, r["differences"]), (0, []))
+
+    def test_as_of_reads_the_older_snapshot(self):
+        """--as-of picks the last history snapshot at or before T (UTC): the older plan has no --json or --fresh."""
+        code, r = self.cli("npx tsx scripts/score.ts --set a --max-usd 5", extra=("--as-of", "2026-12-05 12:03:00"))
+        self.assertEqual((code, r["differences"]), (0, []))
+
+    def test_bd_down_blocks(self):
+        (self.tmp / "down").write_text("")
+        code, err = self.cli("npx tsx scripts/score.ts --max-usd 5")
+        self.assertEqual(code, 3)
+        self.assertIn("unreachable", err)
+
+    def test_hook_refuses_capped_run_missing_a_flag(self):
+        code, err = self.hook("npx tsx scripts/score.ts --set a --max-usd 5 --json")
+        self.assertEqual(code, 2)
+        self.assertIn("--fresh missing from the command", err)
+        self.assertEqual(self.notes(), "")
+
+    def test_hook_accept_runs_and_writes_the_note(self):
+        code, err = self.hook("RUN_CHECK_ACCEPT='known gap' npx tsx scripts/score.ts --set a --max-usd 5 --json")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.notes(), "run-check accepted: --fresh missing from the command; "
+                                       "--fresh absent from merged code | reason: known gap\n")
+
+    def test_hook_leaves_ordinary_commands_alone(self):
+        """No planned script run (a time cap or a flag named in grep is no run): untouched, even with bd down."""
+        (self.tmp / "down").write_text("")
+        for c in ("agent-cli wait --until 'true' --cap 30m", "grep -n -- --max-usd README.md", "python3 other.py",
+                  "npx tsx scripts/score.ts --set a"):
+            self.assertEqual(self.hook(c), (0, ""))
+
+    def test_hook_refuses_uncapped_planned_script_missing_a_flag(self):
+        """Any run of a planned script is checked, cap or not; an unplanned uncapped script is not."""
+        code, err = self.hook("npx tsx scripts/score.ts --set a --json")
+        self.assertEqual(code, 2)
+        self.assertIn("--fresh missing from the command", err)
+        self.assertEqual(self.hook("python3 other.py --set a"), (0, ""))
+
+    def test_hook_refuses_capped_run_matching_no_item(self):
+        code, err = self.hook("python3 other.py --max-usd 3")
+        self.assertEqual(code, 2)
+        self.assertIn("RUN_CHECK_ITEM=<id>, or RUN_CHECK_ACCEPT", err)
+        code, err = self.hook("RUN_CHECK_ACCEPT=why python3 other.py --max-usd 3")
+        self.assertEqual(code, 2)
+        self.assertIn("needs an item", err)
+
+    def test_hook_cap_inside_script_file_and_fault_refuses(self):
+        """A cap only inside the script file counts; bd down refuses with the fault and the override."""
+        (self.repo / "go.sh").write_text("npx tsx scripts/score.ts --max-usd 5\n")
+        (self.tmp / "down").write_text("")
+        code, err = self.hook("bash go.sh")
+        self.assertEqual(code, 2)
+        self.assertIn("could not run", err)
+        self.assertIn("RUN_CHECK_ACCEPT", err)
+
+
+if __name__ == "__main__":
+    unittest.main()
