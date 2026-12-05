@@ -143,7 +143,7 @@ class RunCheck(unittest.TestCase):
         self.assertEqual(self.hook("RUN_CHECK_ACCEPT=why python3 other.py --max-usd 3")[0], 2)
 
     def test_hook_cap_inside_script_file_and_fault_refuses(self):
-        """A cap only inside the script file counts; bd down refuses with the fault and the override."""
+        """A cap only inside the script file counts; bd down refuses with the fault."""
         (self.repo / "go.sh").write_text("npx tsx scripts/score.ts --max-usd 5\n")
         (self.tmp / "down").write_text("")
         code, err = self.hook("bash go.sh")
