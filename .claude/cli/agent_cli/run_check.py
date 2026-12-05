@@ -86,33 +86,40 @@ def flags(seg):
 
 
 RUNNERS = {"tsx", "ts-node", "node", "python", "python3", "bash", "sh", "zsh", "bun", "deno", "ruby", "source", "."}
-WRAPPERS = {"env", "nice", "nohup", "time", "timeout", "npx", "exec", "sudo", "command", "pnpm", "yarn", "uv",
+WRAPPERS = {"env", "nice", "nohup", "time", "timeout", "npx", "exec", "sudo", "command", "npm", "yarn", "bunx", "uv",
             "poetry", "xargs"}
 ASSIGN = re.compile(r"^[A-Za-z_]\w*=")
 TAKES_VALUE = {"--tsconfig", "--import", "--require", "-r", "--loader", "--env-file"}  # a script-like value, not the run
 
 
+def launcher(w):
+    """A runner or wrapper word; package runners match by suffix (npx, npm and their p-/b- variants)."""
+    w = os.path.basename(w)
+    return w in RUNNERS | WRAPPERS or bool(re.fullmatch(r"[pb]?np[mx]", w))
+
+
 def launched(seg):
     """Path of the script file a segment launches, else None: the command word (after VAR=x and the
-    `conspectus-cli env exec ... --` / `agent-cli box run ... --` prefixes) is the script, or is a runner or wrapper
-    (tsx, python3, bash, npx, pnpm, timeout ...) and the script is the first script-like word after it. A file only
+    `<tool> ... -- <runner>` prefixes such as `agent-cli box run --cap 5m --`) is the script, or is a runner or wrapper
+    (tsx, python3, bash, npx, timeout ...) and the script is the first script-like word after it. A file only
     named or read (grep x.ts, sed -n 1p x.sh, bd show y x.ts) is not launched."""
     t = tokens(seg)
     i = 0
     while i < len(t):
+        j = t.index("--", i) + 1 if "--" in t[i:] else len(t)
         if ASSIGN.match(t[i]):
             i += 1
-        elif t[i:i + 3] in (["agent-cli", "box", "run"], ["conspectus-cli", "env", "exec"]):
-            i = t.index("--", i) + 1 if "--" in t[i:] else len(t)
+        elif not launcher(t[i]) and not SCRIPT.match(t[i]) and j < len(t) and launcher(t[j]):
+            i = j
         else:
             break
     if i >= len(t):
         return None
     if SCRIPT.match(t[i]):
         return t[i]
-    if os.path.basename(t[i]) not in RUNNERS | WRAPPERS:
+    if not launcher(t[i]):
         return None
-    # wrapper and runner flags, their values and subcommands (npx -y, pnpm --filter w exec, tsx watch) come first
+    # wrapper and runner flags, their values and subcommands (npx -y, npm --prefix w exec, tsx watch) come first
     rest = t[i + 1:]
     return next((x for k, x in enumerate(rest) if SCRIPT.match(x) and (k == 0 or rest[k - 1] not in TAKES_VALUE)),
                 None)
