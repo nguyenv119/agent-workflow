@@ -136,6 +136,29 @@ class RunCheck(unittest.TestCase):
         self.assertIn("--fresh missing from the command", err)
         self.assertEqual(self.hook("python3 other.py --set a"), (0, ""))
 
+    def test_reading_or_naming_a_planned_script_is_not_a_run(self):
+        """grep/sed/wc/ls/bd show naming score.ts (or a .sh holding a run) are allowed; launches are still checked."""
+        (self.repo / "go.sh").write_text("npx tsx scripts/score.ts --set a\n")
+        for c in ("grep -n opts scripts/score.ts", "sed -n 1,20p scripts/score.ts && wc -l scripts/score.ts",
+                  "ls scripts/score.ts", "bd show proj-7 | grep score.ts", "sed -n 1p go.sh"):
+            self.assertEqual(self.hook(c), (0, ""), c)
+        for c in ("npx tsx scripts/score.ts --set a", "tool env exec --worktree w -- npx tsx scripts/score.ts",
+                  "bash go.sh", "./go.sh", "X=1 timeout 30m node --import tsx scripts/score.ts"):
+            self.assertEqual(self.hook(c)[0], 2, c)
+
+    def test_script_names_only_launched_files(self):
+        sys.path.insert(0, str(CLAUDE / "cli"))
+        from agent_cli.run_check import script
+        for c, want in (("npx tsx a/b.ts --x", "b.ts"), ("python3 x.py", "x.py"), ("./x.sh", "x.sh"),
+                        ("bash x.sh 1", "x.sh"), ("npm exec tsx a.ts", "a.ts"), ("git diff -- a.ts", None), ("bash x.sh -- npx y", "x.sh"),
+                        ("agent-cli box run --cap 5m -- bash r.sh", "r.sh"), ("grep -n foo a.ts", None),
+                        ("sed -n 1p a.ts", None), ("bd show x a.ts", None), ("bash -c 'sed -n 1p a.sh'", None),
+                        ("npx -y tsx a.ts", "a.ts"), ("nice -n 10 node a.js", "a.js"),
+                        ("timeout -s KILL 5 node a.js", "a.js"), ("npm --prefix web exec tsx a.ts", "a.ts"),
+                        ("tsx watch a.ts", "a.ts"), ("uv run python a.py", "a.py"), (". a.sh", "a.sh"),
+                        ("node --import ./reg.mjs a.ts", "a.ts")):
+            self.assertEqual(script(c), want, c)
+
     def test_hook_refuses_capped_run_matching_no_item(self):
         code, err = self.hook("python3 other.py --max-usd 3")
         self.assertEqual(code, 2)

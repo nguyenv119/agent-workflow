@@ -85,19 +85,58 @@ def flags(seg):
     return {FLAG.match(t).group() for t in tokens(seg) if FLAG.match(t)}
 
 
+RUNNERS = {"tsx", "ts-node", "node", "python", "python3", "bash", "sh", "zsh", "bun", "deno", "ruby", "source", "."}
+WRAPPERS = {"env", "nice", "nohup", "time", "timeout", "npx", "exec", "sudo", "command", "npm", "yarn", "bunx", "uv",
+            "poetry", "xargs"}
+ASSIGN = re.compile(r"^[A-Za-z_]\w*=")
+TAKES_VALUE = {"--tsconfig", "--import", "--require", "-r", "--loader", "--env-file"}  # a script-like value, not the run
+
+
+def launcher(w):
+    """A runner or wrapper word; package runners match by suffix (npx, npm and their p-/b- variants)."""
+    w = os.path.basename(w)
+    return w in RUNNERS | WRAPPERS or bool(re.fullmatch(r"[pb]?np[mx]", w))
+
+
+def launched(seg):
+    """Path of the script file a segment launches, else None: the command word (after VAR=x and the
+    `<tool> ... -- <runner>` prefixes such as `agent-cli box run --cap 5m --`) is the script, or is a runner or wrapper
+    (tsx, python3, bash, npx, timeout ...) and the script is the first script-like word after it. A file only
+    named or read (grep x.ts, sed -n 1p x.sh, bd show y x.ts) is not launched."""
+    t = tokens(seg)
+    i = 0
+    while i < len(t):
+        j = t.index("--", i) + 1 if "--" in t[i:] else len(t)
+        if ASSIGN.match(t[i]):
+            i += 1
+        elif not launcher(t[i]) and not SCRIPT.match(t[i]) and j < len(t) and launcher(t[j]):
+            i = j
+        else:
+            break
+    if i >= len(t):
+        return None
+    if SCRIPT.match(t[i]):
+        return t[i]
+    if not launcher(t[i]):
+        return None
+    # wrapper and runner flags, their values and subcommands (npx -y, npm --prefix w exec, tsx watch) come first
+    rest = t[i + 1:]
+    return next((x for k, x in enumerate(rest) if SCRIPT.match(x) and (k == 0 or rest[k - 1] not in TAKES_VALUE)),
+                None)
+
+
 def script(seg):
-    """Basename of the script file a segment runs, or None."""
-    for t in tokens(seg):
-        if SCRIPT.match(t):
-            return os.path.basename(t)
-    return None
+    """Basename of the script file a segment launches, or None."""
+    p = launched(seg)
+    return p and os.path.basename(p)
 
 
 def expand(cmd, cwd="."):
     """The command's segments, each shell script file it runs replaced by that file's lines (one level)."""
     out = []
     for seg in segments(cmd):
-        path = next((t for t in tokens(seg) if t.endswith(".sh")), None)
+        path = launched(seg)
+        path = path if path and path.endswith(".sh") else None
         full = path and os.path.join(cwd, os.path.expanduser(path))
         if full and os.path.isfile(full):
             with open(full, encoding="utf-8", errors="replace") as f:
