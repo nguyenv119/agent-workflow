@@ -124,6 +124,9 @@ class RunCheck(unittest.TestCase):
         code, err = self.hook("npx tsx scripts/score.ts --set a --max-usd 5 --json", cwd=self.tmp)
         self.assertEqual(code, 2)
         self.assertIn("--fresh missing from the command", err)
+        self.env["RUN_CHECK_DIR"] = "repo"  # relative: under the event cwd
+        code, err = self.hook("npx tsx scripts/score.ts --set a --max-usd 5 --json", cwd=self.tmp)
+        self.assertIn("--fresh missing from the command", err)
 
     def test_hook_accept_switch_is_ignored(self):
         """No run-anyway: RUN_CHECK_ACCEPT (command or env) still refuses, writes no note, and names the route."""
