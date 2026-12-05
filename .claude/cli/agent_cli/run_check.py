@@ -18,15 +18,13 @@ from . import core
 from .core import Exit
 
 EXAMPLES = ["agent-cli run check proj-12 -- npx tsx scripts/score.ts --set a --max-usd 5",
-            "agent-cli run check proj-12 --as-of '2026-12-05 12:03:00' --json -- bash run.sh a 5",
-            "agent-cli run check proj-12 --accept 'flag dropped on purpose' -- python3 eval.py --max-usd 2"]
+            "agent-cli run check proj-12 --as-of '2026-12-05 12:03:00' --json -- bash run.sh a 5"]
 SPAN = re.compile(r"`([^`\n]+)`")
 FLAG = re.compile(r"^--[A-Za-z][\w-]*")
 SCRIPT = re.compile(r"[\w./~$-]+\.(?:ts|mts|js|mjs|cjs|py|sh|rb)$")
 SEGMENT = re.compile(r"\s*(?:&&|\|\||;|\||\n)\s*")
 # a spend cap: --max-usd, --max-cost, --cap-usd, --usd-cap, --budget-usd ...; never a time cap (--cap 30m)
 CAP = re.compile(r"--(?:(?:max|cap|budget)[-_]?(?:usd|cost|spend|dollars)|(?:usd|cost|spend)[-_](?:cap|max))\b")
-NOTE_PREFIX = "run-check accepted:"  # the result-note gate reads this exact prefix
 
 
 class Fault(Exception):
@@ -39,8 +37,6 @@ def register(sub):
                         "difference (missing, extra, or a planned flag absent from merged code)", EXAMPLES)
     p.add_argument("item", help="work item id")
     p.add_argument("--as-of", metavar="T", help="read the item as it stood at T (UTC unless T has an offset)")
-    p.add_argument("--accept", metavar="REASON", help="run anyway: append 'run-check accepted: <differences> | "
-                   "reason: <REASON>' to the item's notes and exit 0")
     p.add_argument("--repo", default=".", help="git checkout whose origin/main is merged code (default: cwd)")
     p.add_argument("--json", action="store_true", help="one JSON object")
     p.add_argument("cmd", nargs="+", help="the command, after --")
@@ -161,23 +157,15 @@ def check(item, cmd, as_of=None, repo=".", cwd="."):
             "matched": bool(hit), "differences": diffs}
 
 
-def accept(item, diffs, reason, cwd="."):
-    note = f"{NOTE_PREFIX} {'; '.join(diffs) or 'none'} | reason: {reason}"
-    bd(["update", item, "--append-notes", note], cwd)
-    return note
-
-
 def run(a):
     cmd = " ".join(shlex.quote(c) for c in a.cmd) if len(a.cmd) > 1 else a.cmd[0]
     try:
         r = check(a.item, cmd, a.as_of, a.repo)
         if not r["matched"]:
             r["differences"] = [f"no line of the command runs a script {a.item} plans"]
-        if a.accept:
-            r["note"] = accept(a.item, r["differences"], a.accept)
     except Fault as e:
         core.die(Exit.BLOCKED, str(e), EXAMPLES[0])
-    code = Exit.OK if a.accept or not r["differences"] else Exit.FAIL
+    code = Exit.OK if not r["differences"] else Exit.FAIL
     r["exit"] = int(code)
     if a.json:
         core.emit(r, True)

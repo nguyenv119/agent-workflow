@@ -5,8 +5,8 @@ matches no item is refused too; any other command is left alone. Exit 2 refuses;
 
 The item: RUN_CHECK_ITEM=<id> in the command or the environment, else every in-progress item whose planned
 commands run the same script; the run goes ahead when one of them shows no differences.
-RUN_CHECK_ACCEPT='<reason>' lets it run anyway and appends `run-check accepted: <differences> | reason: <reason>`
-to the item's notes; it needs an item (named or matched). A fault in the check refuses with the same override.
+There is no run-anyway switch: a differing run waits for a plan change, which the refusal says to suggest to
+whoever owns the plan ($RUN_CHECK_ROUTE replaces that wording, so a project can name its plan owner).
 """
 import json
 import os
@@ -17,7 +17,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(os.path.abspath(__file__)).parents[1] / "cli"))
 from agent_cli import run_check as rc  # noqa: E402
 
-OVERRIDE = "name the item: RUN_CHECK_ITEM=<id>, or RUN_CHECK_ACCEPT='<reason>'"
+NAME = "name the item with RUN_CHECK_ITEM=<id>"
+
+
+def route():
+    return os.environ.get("RUN_CHECK_ROUTE") or "suggest the plan change to whoever owns the plan"
 
 
 def var(cmd, name):
@@ -39,7 +43,7 @@ def decide(cmd, cwd):
     if not any(rc.script(s) for s in rc.expand(cmd, cwd)):
         return True, ""
     cap = rc.capped(cmd, cwd)
-    named, reason = var(cmd, "RUN_CHECK_ITEM"), var(cmd, "RUN_CHECK_ACCEPT")
+    named = var(cmd, "RUN_CHECK_ITEM")
     try:
         ids = [named] if named else candidates(cmd, cwd)
         if not ids and not cap:
@@ -48,7 +52,7 @@ def decide(cmd, cwd):
     except (rc.Fault, OSError, ValueError) as e:
         if not cap and not named:
             return True, ""  # shortcut: an uncapped run is let through when bd is down, so a bd fault never stops all scripts
-        return False, f"run check could not run ({e}); {OVERRIDE}"
+        return False, f"run check could not run ({e}); fix the fault or {NAME}"
     results = [r for r in results if r["matched"] or named]
     for r in results:
         if not r["matched"]:
@@ -56,17 +60,10 @@ def decide(cmd, cwd):
     if any(not r["differences"] for r in results):
         return True, ""
     if not results:
-        if reason:
-            return False, "RUN_CHECK_ACCEPT needs an item for its note: add RUN_CHECK_ITEM=<id>"
-        return False, f"capped run matches no in-progress item's planned command; {OVERRIDE}"
-    if reason:
-        try:
-            note = rc.accept(results[0]["item"], results[0]["differences"], reason, cwd)
-        except rc.Fault as e:
-            return False, f"could not write the accept note ({e})"
-        return True, f"{results[0]['item']}: {note}"
+        return False, f"capped run matches no in-progress item's planned command; {NAME}, or {route()}"
     lines = "\n".join(f"{r['item']}:\n  " + "\n  ".join(r["differences"]) for r in results)
-    return False, f"command differs from its work item's plan:\n{lines}\nfix the command, or {OVERRIDE}"
+    return False, (f"command differs from its work item's plan:\n{lines}\nfix the command to match the plan; "
+                   f"no override runs it anyway. To change the plan, {route()} (item, change, why)")
 
 
 def main():
