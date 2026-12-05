@@ -52,7 +52,7 @@ class RunCheck(unittest.TestCase):
         g("update-ref", "refs/remotes/origin/main", "HEAD")
         self.env = dict(os.environ, PATH=f"{self.tmp / 'bin'}:{os.environ['PATH']}", FAKE_BD_DIR=str(self.tmp),
                         OLD=OLD)
-        for k in ("RUN_CHECK_ITEM", "RUN_CHECK_ACCEPT"):
+        for k in ("RUN_CHECK_ITEM", "RUN_CHECK_ACCEPT", "RUN_CHECK_ROUTE"):
             self.env.pop(k, None)
 
     def cli(self, *cmd, extra=()):
@@ -107,11 +107,20 @@ class RunCheck(unittest.TestCase):
         self.assertIn("--fresh missing from the command", err)
         self.assertEqual(self.notes(), "")
 
-    def test_hook_accept_runs_and_writes_the_note(self):
+    def test_hook_accept_switch_is_ignored(self):
+        """No run-anyway: RUN_CHECK_ACCEPT (command or env) still refuses, writes no note, and names the route."""
+        self.env["RUN_CHECK_ACCEPT"] = "env gap"
         code, err = self.hook("RUN_CHECK_ACCEPT='known gap' npx tsx scripts/score.ts --set a --max-usd 5 --json")
-        self.assertEqual(code, 0)
-        self.assertEqual(self.notes(), "run-check accepted: --fresh missing from the command; "
-                                       "--fresh absent from merged code | reason: known gap\n")
+        self.assertEqual(code, 2)
+        self.assertIn("proj-7", err)
+        self.assertIn("--fresh missing from the command", err)
+        self.assertIn("no override", err)
+        self.assertIn("suggest the plan change to whoever owns the plan", err)
+        self.assertEqual(self.notes(), "")
+        self.env["RUN_CHECK_ROUTE"] = "message the plan owner"
+        code, err = self.hook("npx tsx scripts/score.ts --set a --max-usd 5 --json")
+        self.assertEqual(code, 2)
+        self.assertIn("message the plan owner", err)
 
     def test_hook_leaves_ordinary_commands_alone(self):
         """No planned script run (a time cap or a flag named in grep is no run): untouched, even with bd down."""
@@ -130,10 +139,8 @@ class RunCheck(unittest.TestCase):
     def test_hook_refuses_capped_run_matching_no_item(self):
         code, err = self.hook("python3 other.py --max-usd 3")
         self.assertEqual(code, 2)
-        self.assertIn("RUN_CHECK_ITEM=<id>, or RUN_CHECK_ACCEPT", err)
-        code, err = self.hook("RUN_CHECK_ACCEPT=why python3 other.py --max-usd 3")
-        self.assertEqual(code, 2)
-        self.assertIn("needs an item", err)
+        self.assertIn("RUN_CHECK_ITEM=<id>", err)
+        self.assertEqual(self.hook("RUN_CHECK_ACCEPT=why python3 other.py --max-usd 3")[0], 2)
 
     def test_hook_cap_inside_script_file_and_fault_refuses(self):
         """A cap only inside the script file counts; bd down refuses with the fault and the override."""
@@ -142,7 +149,7 @@ class RunCheck(unittest.TestCase):
         code, err = self.hook("bash go.sh")
         self.assertEqual(code, 2)
         self.assertIn("could not run", err)
-        self.assertIn("RUN_CHECK_ACCEPT", err)
+        self.assertNotIn("RUN_CHECK_ACCEPT", err)
 
 
 if __name__ == "__main__":
