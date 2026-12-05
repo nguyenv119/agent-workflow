@@ -85,19 +85,54 @@ def flags(seg):
     return {FLAG.match(t).group() for t in tokens(seg) if FLAG.match(t)}
 
 
+RUNNERS = {"tsx", "ts-node", "node", "python", "python3", "bash", "sh", "zsh", "bun", "deno", "ruby"}
+WRAPPERS = {"env", "nice", "nohup", "time", "npx", "exec", "dlx", "sudo", "command"}
+ASSIGN = re.compile(r"^[A-Za-z_]\w*=")
+TAKES_VALUE = {"--tsconfig", "--import", "--require", "-r", "--loader", "--env-file", "-W", "-X"}
+
+
+def launched(seg):
+    """Path of the script file a segment launches (a runner then the script, or the script as the command word),
+    else None. A file only named or read (grep x.ts, sed -n 1p x.sh, bd show y x.ts) is not launched."""
+    t = tokens(seg)
+    i = 0
+    while i < len(t):
+        w = t[i]
+        if t[i:i + 3] in (["agent-cli", "box", "run"], ["conspectus-cli", "env", "exec"]):
+            i = t.index("--", i) + 1 if "--" in t[i:] else len(t)
+        elif ASSIGN.match(w) or w in WRAPPERS or w in ("pnpm", "yarn"):
+            i += 1
+        elif w == "timeout":
+            i += 1
+            while i < len(t) and t[i].startswith("-"):
+                i += 1
+            i += 1  # the duration
+        else:
+            break
+    if i >= len(t):
+        return None
+    if SCRIPT.match(t[i]):
+        return t[i]
+    if os.path.basename(t[i]) not in RUNNERS:
+        return None
+    i += 1
+    while i < len(t) and t[i].startswith("-"):
+        i += 2 if t[i] in TAKES_VALUE else 1
+    return t[i] if i < len(t) and SCRIPT.match(t[i]) else None
+
+
 def script(seg):
-    """Basename of the script file a segment runs, or None."""
-    for t in tokens(seg):
-        if SCRIPT.match(t):
-            return os.path.basename(t)
-    return None
+    """Basename of the script file a segment launches, or None."""
+    p = launched(seg)
+    return p and os.path.basename(p)
 
 
 def expand(cmd, cwd="."):
     """The command's segments, each shell script file it runs replaced by that file's lines (one level)."""
     out = []
     for seg in segments(cmd):
-        path = next((t for t in tokens(seg) if t.endswith(".sh")), None)
+        path = launched(seg)
+        path = path if path and path.endswith(".sh") else None
         full = path and os.path.join(cwd, os.path.expanduser(path))
         if full and os.path.isfile(full):
             with open(full, encoding="utf-8", errors="replace") as f:
