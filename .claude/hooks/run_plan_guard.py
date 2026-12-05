@@ -11,6 +11,7 @@ whoever owns the plan ($RUN_CHECK_ROUTE replaces that wording, so a project can 
 import json
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -36,8 +37,26 @@ def candidates(cmd, cwd):
     return [i["id"] for i in items if mine & {rc.script(c) for c in rc.planned(i)[0]}]
 
 
+def folder(cmd, cwd):
+    """Where bd and git run: the last `cd <dir>` before the segment that launches a script, else cwd; outside any
+    git checkout, $RUN_CHECK_DIR (a project points it at its product clone; a relative value is under that folder)."""
+    d = cwd
+    for seg in rc.segments(cmd):
+        t = rc.tokens(seg)
+        if len(t) > 1 and t[0] == "cd":
+            d = os.path.join(d, os.path.expanduser(t[1]))
+        elif rc.script(seg):
+            break
+    d = d if os.path.isdir(d) else cwd
+    alt = os.environ.get("RUN_CHECK_DIR") and os.path.join(d, os.path.expanduser(os.environ["RUN_CHECK_DIR"]))
+    if alt and os.path.isdir(alt) and subprocess.run(["git", "-C", d, "rev-parse"], capture_output=True).returncode:
+        return alt
+    return d
+
+
 def decide(cmd, cwd):
     """(allow, message)."""
+    cwd = folder(cmd, cwd)
     if re.search(r"\bagent-cli run check\b", cmd):  # the check itself only reads
         return True, ""
     if not any(rc.script(s) for s in rc.expand(cmd, cwd)):
