@@ -152,7 +152,11 @@ class RunCheck(unittest.TestCase):
         for c, want in (("npx tsx a/b.ts --x", "b.ts"), ("python3 x.py", "x.py"), ("./x.sh", "x.sh"),
                         ("bash x.sh 1", "x.sh"), ("pnpm exec tsx a.ts", "a.ts"),
                         ("agent-cli box run --cap 5m -- bash r.sh", "r.sh"), ("grep -n foo a.ts", None),
-                        ("sed -n 1p a.ts", None), ("bd show x a.ts", None), ("python3 -c 'print(1)' a.py", None)):
+                        ("sed -n 1p a.ts", None), ("bd show x a.ts", None), ("bash -c 'sed -n 1p a.sh'", None),
+                        ("npx -y tsx a.ts", "a.ts"), ("nice -n 10 node a.js", "a.js"),
+                        ("timeout -s KILL 5 node a.js", "a.js"), ("pnpm --filter web exec tsx a.ts", "a.ts"),
+                        ("tsx watch a.ts", "a.ts"), ("uv run python a.py", "a.py"), (". a.sh", "a.sh"),
+                        ("node --import ./reg.mjs a.ts", "a.ts")):
             self.assertEqual(script(c), want, c)
 
     def test_hook_refuses_capped_run_matching_no_item(self):

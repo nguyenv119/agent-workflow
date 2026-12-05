@@ -85,40 +85,37 @@ def flags(seg):
     return {FLAG.match(t).group() for t in tokens(seg) if FLAG.match(t)}
 
 
-RUNNERS = {"tsx", "ts-node", "node", "python", "python3", "bash", "sh", "zsh", "bun", "deno", "ruby"}
-WRAPPERS = {"env", "nice", "nohup", "time", "npx", "exec", "dlx", "sudo", "command"}
+RUNNERS = {"tsx", "ts-node", "node", "python", "python3", "bash", "sh", "zsh", "bun", "deno", "ruby", "source", "."}
+WRAPPERS = {"env", "nice", "nohup", "time", "timeout", "npx", "exec", "sudo", "command", "pnpm", "yarn", "uv",
+            "poetry", "xargs"}
 ASSIGN = re.compile(r"^[A-Za-z_]\w*=")
-TAKES_VALUE = {"--tsconfig", "--import", "--require", "-r", "--loader", "--env-file", "-W", "-X"}
+TAKES_VALUE = {"--tsconfig", "--import", "--require", "-r", "--loader", "--env-file"}  # a script-like value, not the run
 
 
 def launched(seg):
-    """Path of the script file a segment launches (a runner then the script, or the script as the command word),
-    else None. A file only named or read (grep x.ts, sed -n 1p x.sh, bd show y x.ts) is not launched."""
+    """Path of the script file a segment launches, else None: the command word (after VAR=x and the
+    `conspectus-cli env exec ... --` / `agent-cli box run ... --` prefixes) is the script, or is a runner or wrapper
+    (tsx, python3, bash, npx, pnpm, timeout ...) and the script is the first script-like word after it. A file only
+    named or read (grep x.ts, sed -n 1p x.sh, bd show y x.ts) is not launched."""
     t = tokens(seg)
     i = 0
     while i < len(t):
-        w = t[i]
-        if t[i:i + 3] in (["agent-cli", "box", "run"], ["conspectus-cli", "env", "exec"]):
+        if ASSIGN.match(t[i]):
+            i += 1
+        elif t[i:i + 3] in (["agent-cli", "box", "run"], ["conspectus-cli", "env", "exec"]):
             i = t.index("--", i) + 1 if "--" in t[i:] else len(t)
-        elif ASSIGN.match(w) or w in WRAPPERS or w in ("pnpm", "yarn"):
-            i += 1
-        elif w == "timeout":
-            i += 1
-            while i < len(t) and t[i].startswith("-"):
-                i += 1
-            i += 1  # the duration
         else:
             break
     if i >= len(t):
         return None
     if SCRIPT.match(t[i]):
         return t[i]
-    if os.path.basename(t[i]) not in RUNNERS:
+    if os.path.basename(t[i]) not in RUNNERS | WRAPPERS:
         return None
-    i += 1
-    while i < len(t) and t[i].startswith("-"):
-        i += 2 if t[i] in TAKES_VALUE else 1
-    return t[i] if i < len(t) and SCRIPT.match(t[i]) else None
+    # wrapper and runner flags, their values and subcommands (npx -y, pnpm --filter w exec, tsx watch) come first
+    rest = t[i + 1:]
+    return next((x for k, x in enumerate(rest) if SCRIPT.match(x) and (k == 0 or rest[k - 1] not in TAKES_VALUE)),
+                None)
 
 
 def script(seg):
