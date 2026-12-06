@@ -393,6 +393,20 @@ def target(a, example):
     return (slug if rest else a.repo), rest, cfg, source
 
 
+MERGE_METHODS_JQ = '.[] | select(.type == "pull_request") | .parameters.allowed_merge_methods[]?'
+
+
+def merge_method(slug, base):
+    """land's default: merge, unless the base's rulesets allow squash and not merge
+    (a squash-only repo refuses a merge commit); rules unreadable or silent: merge."""
+    try:
+        out = api([f"repos/{slug}/rules/branches/{quote(base)}", "--jq", MERGE_METHODS_JQ], 60, missing=True)
+    except GhError:
+        return "merge"
+    allowed = set((out or "").split())
+    return "squash" if "squash" in allowed and "merge" not in allowed else "merge"
+
+
 def status_or_die(a, example):
     """(view, status, repo, rest): the PR judged once; repo and rest as target() resolved them, for a later merge."""
     repo, rest, cfg, source = target(a, example)
@@ -511,6 +525,8 @@ def pr_land(a):
         core.die(Exit.REFUSED, f"rebased content changed since {a.verified_head[:12]} (head is now {head[:12]}); "
                  f"re-verify: review what changed and rerun your checks on {head[:12]} before landing it",
                  f"git diff {a.verified_head[:12]} {head[:12]}")
+    if not a.method:
+        a.method = merge_method(repo or slug_of(s["url"].split("/pull/")[0]), view["baseRefName"])
     dry = a.dry_run or not a.yes
     if not dry:  # pinned to the head judged above; never --auto
         if rest:  # sha makes GitHub refuse (409) a head that moved, as --match-head-commit does
@@ -561,7 +577,7 @@ def register(sub):
                          "refuses (2) anything else", ["agent-cli pr land 42 --dry-run", EX_LAND,
                                                         "agent-cli pr land 42 --verified-head <sha> --yes",
                                                         "agent-cli pr land 42 --yes --rest --repo <owner>/<repo>"])
-    pl.add_argument("--method", choices=("merge", "squash"), default="merge", help="merge method (default merge)")
+    pl.add_argument("--method", choices=("merge", "squash"), help="merge method (default: squash when the base branch's rulesets allow only squash, else merge)")
     pl.add_argument("--verified-head", metavar="SHA",
                     help="the head you verified (7+ hex characters, or a ref that resolves here); a different "
                     "head lands only if its patch-id matches")
