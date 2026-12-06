@@ -1,5 +1,6 @@
 ---
 name: quick-reviewer
+omitClaudeMd: true
 description: Single correctness-focused reviewer for small, low-risk diffs. Used by the `quick` skill instead of coordinator's full 3-reviewer fan-out. Not for schema/auth/payment/CI-config changes — those route through the full `coordinator`/`work` flow.
 effort: medium
 tools: Read, Grep, Glob, Bash
