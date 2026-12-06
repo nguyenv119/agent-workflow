@@ -1,5 +1,6 @@
 ---
 name: cli-for-agents
+disable-model-invocation: true
 description: >-
   Designs or reviews CLIs so coding agents can run them reliably: non-interactive
   flags, layered --help with examples, stdin/pipelines, fast actionable errors,

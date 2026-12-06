@@ -1,5 +1,6 @@
 ---
 name: blast-radius
+disable-model-invocation: true
 description: Before a risky change ships, name the one fact it is safe because of and prove that fact by running real code, not by writing a convincing paragraph. Use on risky beads (schema, shared infra, cross-service contracts, anything that can touch prod), on "what could this break", or on a small diff you don't trust.
 ---
 

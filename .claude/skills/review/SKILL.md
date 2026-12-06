@@ -1,5 +1,6 @@
 ---
 name: review
+disable-model-invocation: true
 description: Process external review feedback (Devin, human), fix issues, run internal reviewers, and improve the AI harness so the same class of miss doesn't recur.
 ---
 
