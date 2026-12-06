@@ -190,8 +190,8 @@ class RunCheck(unittest.TestCase):
                         ("npx -y tsx a.ts", "a.ts"), ("nice -n 10 node a.js", "a.js"),
                         ("timeout -s KILL 5 node a.js", "a.js"), ("npm --prefix web exec tsx a.ts", "a.ts"),
                         ("tsx watch a.ts", "a.ts"), ("uv run python a.py", "a.py"), (". a.sh", "a.sh"),
-                        ("node --import ./reg.mjs a.ts", "a.ts"), ("npx vitest run a.test.ts", None),
-                        ("pnpm exec tsc -p a.ts", None), ("do bash x.sh", "x.sh"), ("export A=1 B=2", None)):
+                        ("node --import ./reg.mjs a.ts", "a.ts"), ("npx jest a.test.ts", None),
+                        ("yarn exec tsc -p a.ts", None), ("do bash x.sh", "x.sh"), ("export A=1 B=2", None)):
             self.assertEqual(script(c), want, c)
 
     def plan(self, desc, code):

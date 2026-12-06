@@ -179,7 +179,7 @@ def launched(seg):
     if not launcher(t[i]):
         return None
     # wrapper and runner flags, their values and subcommands (npx -y, npm --prefix w exec, tsx watch) come first;
-    # another program's name (npx vitest run a.test.ts, npx tsc) means no script is launched
+    # another program's name (npx jest a.test.ts, npx tsc) means no script is launched
     rest = t[i + 1:]
     for k, x in enumerate(rest):
         if k and rest[k - 1] in TAKES_VALUE:
