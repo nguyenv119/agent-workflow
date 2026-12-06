@@ -400,7 +400,7 @@ After every implementer attempt's verdict (gates, reviews and real acceptance, p
 
 ```bash
 # note.md: 3-6 lines: what this try changed, what failed, your diagnosis
-python3 .claude/skills/coordinator/save_try.py --bead <id> --worktree <worktree_path> \
+python3 "${CLAUDE_PROJECT_DIR:-.}"/.claude/skills/coordinator/save_try.py --bead <id> --worktree <worktree_path> \
   --start <start sha you noted> --gates <file with the full gate output> --note <note file> \
   --result pass|fail --agent-id <agentId from the Agent tool result>
 ```

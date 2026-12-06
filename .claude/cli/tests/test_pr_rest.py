@@ -440,3 +440,40 @@ class TargetChecksCli(GhCase):
         with contextlib.redirect_stderr(io.StringIO()):
             pr.protected_checks("acme/desk", "dev"), pr.protected_checks("acme/desk", "dev")
         self.assertEqual(reads(), 3)
+
+
+class MergeMethod(unittest.TestCase):
+    """land's default method comes from the base branch's rulesets (a squash-only repo refuses a merge commit)."""
+
+    def pick(self, out=None, err=None):
+        def fake(args, timeout, missing=False):
+            if err:
+                raise pr.GhError(err)
+            return out
+        with mock.patch.object(pr, "api", side_effect=fake) as m:
+            return pr.merge_method("o/r", "main"), m.call_args[0][0]
+
+    def test_squash_only_rules_pick_squash(self):
+        # GIVEN a pull_request rule allowing only squash (Conspectus-Intel/conspectus, 7 Dec) WHEN picked THEN squash
+        method, args = self.pick("squash\n")
+        self.assertEqual(method, "squash")
+        self.assertEqual(args[0], "repos/o/r/rules/branches/main")
+
+    def test_merge_allowed_or_unknown_picks_merge(self):
+        # GIVEN merge allowed, no rule (404 -> None), or an unreadable read WHEN picked THEN merge
+        for kw in ({"out": "merge\nsquash\n"}, {"out": None}, {"out": ""}, {"err": "gh api repos/o/r: HTTP 403"}):
+            self.assertEqual(self.pick(**kw)[0], "merge", kw)
+
+    def test_land_without_method_uses_the_rules(self):
+        # GIVEN a READY PR on a squash-only repo, no --method
+        a = Namespace(pr=42, repo="o/r", rest=True, method=None, yes=False, dry_run=True, verified_head=None)
+        base = {"baseRefName": "main"}
+        with mock.patch.object(pr, "status_or_die", return_value=(base, {"verdict": "READY", "head": "c" * 40,
+                                                                        "url": "https://github.com/o/r/pull/42"},
+                                                                  None, True)), \
+                mock.patch.object(pr, "api", return_value="squash\n") as m, \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            pr.pr_land(a)
+        # THEN the slug came from the PR url and the dry run says squash
+        self.assertEqual(m.call_args[0][0][0], "repos/o/r/rules/branches/main")
+        self.assertEqual(json.loads(out.getvalue())["method"], "squash")
