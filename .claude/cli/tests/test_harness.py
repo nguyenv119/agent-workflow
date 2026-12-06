@@ -105,6 +105,25 @@ class Drift(TmpCase):
         self.assertEqual(got, {**EMPTY, "addon_edited": [".claude/project-rules.md"]})
         self.assertIn("fix: edit addons/mine/project-rules.md instead, then reinstall", text)
 
+    def test_skill_hidden_by_long_rules_is_not_drift(self):
+        """
+        long-rules.sh link hides a skill from the start listing by adding `disable-model-invocation: true` right
+        after the opening `---` of an installed SKILL.md (r2ny0.8). That sole line is not drift; any other edit is.
+        """
+        # GIVEN an add-on skill installed with frontmatter, then flagged in place
+        write(self.p, ".claude/skills/tasks/SKILL.md", "---\nname: tasks\n---\nbody\n")
+        (self.p / ".claude/HARNESS_FILES.tsv").unlink()
+        snapshot(self.p, addon={".claude/project-rules.md", ".claude/skills/tasks/SKILL.md"})
+        write(self.p, ".claude/skills/tasks/SKILL.md", "---\ndisable-model-invocation: true\nname: tasks\n---\nbody\n")
+        # WHEN drift runs
+        r, got = self.drift("--json")
+        # THEN nothing drifted, exit 0
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(got, EMPTY)
+        # AND a further edit next to the flag still is addon_edited
+        write(self.p, ".claude/skills/tasks/SKILL.md", "---\ndisable-model-invocation: true\nname: tasks\n---\nbody2\n")
+        self.assertEqual(self.drift("--json")[1], {**EMPTY, "addon_edited": [".claude/skills/tasks/SKILL.md"]})
+
     def test_addon_fix_defaults_to_harness_addon_without_a_version_file(self):
         """With no HARNESS_VERSION addon, the fix line points at the conventional `.claude/harness-addon`."""
         # GIVEN an edited add-on file and no HARNESS_VERSION
