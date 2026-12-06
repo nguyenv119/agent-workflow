@@ -62,7 +62,7 @@ def approved(item):
             text = f.read()
     except OSError:
         return 0.0
-    return max((float(v) for v in re.findall(rf"approve spend {re.escape(item)} (\d+(?:\.\d+)?)(?!\S)", text)),
+    return max((float(v) for v in re.findall(rf"approve spend {re.escape(item)} (\d+(?:\.\d+)?)(?!\S)", text, re.I)),
                default=0.0)
 
 
@@ -134,10 +134,10 @@ def decide(cmd, cwd):
             return True, ""  # an ordinary script no item plans
         results = [rc.check(i, cmd, repo=cwd, cwd=cwd) for i in ids]
     except (rc.Fault, OSError, ValueError) as e:
-        if named and "not found" in str(e):
+        if named and re.search(rf"\bIssue {re.escape(named)} not found\b", str(e)):  # bd show's wording
             return False, f"no work item {named}; file it or fix the id"
         if not cap:
-            return True, ""  # shortcut: an uncapped run is let through when bd is down, so a bd fault never stops all scripts
+            return True, ""  # shortcut: with bd down an uncapped run of a planned script goes unchecked, refuse it once bd faults are rare
         warn = f"warning: run check could not run ({e}); the capped run goes ahead unchecked"
         if named:  # the ledger needs no bd
             ok, msg = charge(named, rc.spend(cmd, cwd), cmd)
@@ -167,7 +167,10 @@ def main():
     if p.get("tool_name") != "Bash":
         return 0
     allow, msg = decide((p.get("tool_input") or {}).get("command") or "", p.get("cwd") or os.getcwd())
-    if msg:
+    if msg and allow:  # a warning on a run that goes ahead: stdout JSON reaches the model, stderr on exit 0 does not
+        print(json.dumps({"systemMessage": f"run_plan_guard: {msg}", "hookSpecificOutput": {
+            "hookEventName": "PreToolUse", "additionalContext": f"run_plan_guard: {msg}"}}))
+    elif msg:
         sys.stderr.write(f"run_plan_guard: {msg}\n")
     return 0 if allow else 2
 

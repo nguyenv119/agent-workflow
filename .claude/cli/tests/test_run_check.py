@@ -2,15 +2,24 @@
 a real git repo whose origin/main is the merged code."""
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from helpers import CLAUDE
 
 HOOK = CLAUDE / "hooks" / "run_plan_guard.py"
+
+
+def rc():
+    """agent_cli.run_check, imported without leaving the cli folder on sys.path."""
+    with mock.patch.object(sys, "path", [str(CLAUDE / "cli"), *sys.path]):
+        from agent_cli import run_check
+    return run_check
 BIN = CLAUDE / "bin" / "agent-cli"
 DESC = ("Run it as `npx tsx scripts/score.ts --set <s> --fresh --max-usd 5 --json`, wrapped in "
         "`agent-cli lock acquire slots --slots 4` and with `--fresh` on.")
@@ -21,6 +30,8 @@ d = os.environ["FAKE_BD_DIR"]
 a = sys.argv[1:]
 if os.environ.get("BD_NEEDS") and not os.getcwd().startswith(os.environ["BD_NEEDS"]):
     sys.exit("bd: no beads database here")
+if os.path.exists(os.path.join(d, "nodb")):
+    sys.exit("Error: no beads database found")
 if os.path.exists(os.path.join(d, "down")):
     sys.exit("bd: database unreachable")
 item = json.load(open(os.path.join(d, "item.json")))
@@ -41,6 +52,7 @@ elif a[0] == "update":
 class RunCheck(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
         (self.tmp / "bin").mkdir()
         (self.tmp / "bin" / "bd").write_text(FAKE_BD)
         (self.tmp / "bin" / "bd").chmod(0o755)
@@ -68,7 +80,7 @@ class RunCheck(unittest.TestCase):
         r = subprocess.run([sys.executable, str(HOOK)], capture_output=True, text=True, env=self.env,
                            input=json.dumps({"tool_name": "Bash", "tool_input": {"command": command},
                                              "cwd": str(cwd or self.repo)}))
-        return r.returncode, r.stderr
+        return r.returncode, r.stderr + r.stdout  # an allowed run's warning is stdout JSON
 
     def notes(self):
         p = self.tmp / "notes.log"
@@ -170,8 +182,7 @@ class RunCheck(unittest.TestCase):
             self.assertEqual(self.hook(c)[0], 2, c)
 
     def test_script_names_only_launched_files(self):
-        sys.path.insert(0, str(CLAUDE / "cli"))
-        from agent_cli.run_check import script
+        script = rc().script
         for c, want in (("npx tsx a/b.ts --x", "b.ts"), ("python3 x.py", "x.py"), ("./x.sh", "x.sh"),
                         ("bash x.sh 1", "x.sh"), ("npm exec tsx a.ts", "a.ts"), ("git diff -- a.ts", None), ("bash x.sh -- npx y", "x.sh"),
                         ("agent-cli box run --cap 5m -- bash r.sh", "r.sh"), ("grep -n foo a.ts", None),
@@ -240,14 +251,24 @@ class RunCheck(unittest.TestCase):
         """A cap only inside the script file counts; bd down lets the capped run go ahead with a printed warning."""
         (self.repo / "go.sh").write_text("npx tsx scripts/score.ts --max-usd 5\n")
         (self.tmp / "down").write_text("")
-        code, err = self.hook("bash go.sh")
-        self.assertEqual(code, 0)
-        self.assertIn("warning: run check could not run", err)
+        r = subprocess.run([sys.executable, str(HOOK)], capture_output=True, text=True, env=self.env, input=json.dumps(
+            {"tool_name": "Bash", "tool_input": {"command": "bash go.sh"}, "cwd": str(self.repo)}))
+        self.assertEqual(r.returncode, 0)
+        out = json.loads(r.stdout)  # stdout JSON: the model sees it (stderr on exit 0 it does not)
+        self.assertIn("warning: run check could not run", out["hookSpecificOutput"]["additionalContext"])
+        self.assertEqual(out["hookSpecificOutput"]["hookEventName"], "PreToolUse")
+        self.assertIn("warning", out["systemMessage"])
 
     def test_unknown_item_is_refused_by_name(self):
+        """bd's own `Issue <id> not found` refuses a named item by id; a missing database is a fault, not an
+        unknown id, so the capped run passes with the warning."""
         code, err = self.hook("RUN_CHECK_ITEM=proj-zz npx tsx scripts/score.ts --set a --fresh --max-usd 5 --json")
         self.assertEqual(code, 2)
         self.assertIn("no work item proj-zz; file it or fix the id", err)
+        (self.tmp / "nodb").write_text("")
+        code, err = self.hook("RUN_CHECK_ITEM=proj-zz npx tsx scripts/score.ts --max-usd 5")
+        self.assertEqual(code, 0)
+        self.assertNotIn("no work item", err)
 
     def test_quoted_and_heredoc_mentions_are_not_launches(self):
         """Prose naming --max-usd, RUN_CHECK_ITEM= or `npx tsx x.ts` in a heredoc or quotes runs nothing."""
@@ -289,12 +310,13 @@ class RunCheck(unittest.TestCase):
     def ledger(self):
         return json.loads((self.tmp / ".claude" / "run-check" / "spend" / "proj-7.json").read_text())
 
+    RUN = "npx tsx scripts/score.ts --set a --fresh --max-usd {} --json"
+
     def test_spend_adds_up_per_item_and_refuses_the_crossing_launch(self):
-        """Caps (read through nested scripts and $1) add up; the launch reaching $50 is refused with the typed line,
-        an agent's text changes nothing, Long's approval at or over the total lets it start."""
+        """Caps (read through nested scripts and $1) add up; the launch reaching $50 is refused with the typed line
+        and charges nothing; a cap that is no number counts as the whole limit."""
         self.plan(DESC, "--set --fresh --max-usd --json")
-        run = "npx tsx scripts/score.ts --set a --fresh --max-usd {} --json"
-        (self.repo / "one.sh").write_text("U=$1\n" + run.format("$U") + "\n")
+        (self.repo / "one.sh").write_text("U=$1\n" + self.RUN.format("$U") + "\n")
         (self.repo / "all.sh").write_text("D=.\nbash $D/one.sh 20 &\nbash $D/one.sh 15 & wait\n")
         self.assertEqual(self.hook("bash all.sh"), (0, ""))
         self.assertEqual(self.ledger()["total_usd"], 35)
@@ -302,25 +324,56 @@ class RunCheck(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("\napprove spend proj-7 50\n", err)
         self.assertEqual(self.ledger()["total_usd"], 35)
-        self.assertEqual(self.hook(run.format(14.5)), (0, ""))  # 49.5 still under
+        self.assertEqual(self.hook(self.RUN.format(14.5)), (0, ""))  # 49.5 still under
+        code, err = self.hook("bash one.sh $(cat n)")
+        self.assertEqual(code, 2)
+        self.assertIn("approve spend proj-7 99.5", err)
+
+    def test_longs_approval_lets_the_run_over_50_start(self):
+        """An approval line (any case) at or over the new total lets the run start; past it, refused again."""
+        self.plan(DESC, "--set --fresh --max-usd --json")
+        self.assertEqual(self.hook(self.RUN.format(45)), (0, ""))
+        self.assertEqual(self.hook(self.RUN.format(10))[0], 2)
         log = self.tmp / ".claude" / "approvals" / "spend.log"
         log.parent.mkdir(parents=True)
-        log.write_text("2026-12-06T21:00:00+00:00\tapprove spend proj-7 60\tsid\ttyped\n"
-                       "approve spend proj-77 900\n")
-        self.assertEqual(self.hook(run.format(10)), (0, ""))  # 59.5 <= 60
-        code, err = self.hook(run.format(1))
+        log.write_text("2026-12-06T21:00:00+00:00\tapprove spend PROJ-7 60\tsid\ttyped\napprove spend proj-77 900\n")
+        self.assertEqual(self.hook(self.RUN.format(10)), (0, ""))  # 55 <= 60
+        code, err = self.hook(self.RUN.format(5.5))
         self.assertEqual(code, 2)
         self.assertIn("approve spend proj-7 60.5", err)
-        code, err = self.hook("bash one.sh $(cat n)")  # a cap that is no number counts as the whole limit
-        self.assertIn("approve spend proj-7 109.5", err)
 
     def test_spend_sums_shell_split_caps(self):
-        sys.path.insert(0, str(CLAUDE / "cli"))
-        from agent_cli.run_check import segments, spend
-        (self.repo / "sw.sh").write_text("N=$1; U=$2; [ $N = b ] && U=4\nnpx tsx x.ts --max-usd $U --set $N\n")
-        self.assertEqual(spend("bash sw.sh a 3 && bash sw.sh b 2; python3 y.py --max-cost=1.5", str(self.repo)), 9.5)  # U=4 under a condition still counts
+        """Caps sum across lines and nested scripts; a variable takes its largest value from any branch (never
+        under); a capped launch in a loop, or a cap that is nan, inf, negative or text, is charged $50."""
+        spend, segments = rc().spend, rc().segments
+        (self.repo / "sw.sh").write_text("N=$1; U=$2; [ $N = b ] && U=4\n"
+                                         "if [ $N = c ]; then U=9; fi\ncase $N in d) local U=12;; esac\n"
+                                         "npx tsx x.ts --max-usd $U --set $N\n")
+        self.assertEqual(spend("bash sw.sh a 3 && bash sw.sh b 2; python3 y.py --max-cost=1.5", str(self.repo)), 25.5)
+        (self.repo / "lo.sh").write_text("for s in a b c; do\n  npx tsx x.ts --max-usd 1 --set $s\ndone\n")
+        self.assertEqual(spend("bash lo.sh", str(self.repo)), 50)
+        self.assertEqual(spend("while true; do npx tsx x.ts --max-usd 1; done", str(self.repo)), 50)
+        (self.repo / "mix.sh").write_text("U=2\n[ -f x ] && U=$(cat cap)\nnpx tsx x.ts --max-usd $U\n")
+        self.assertEqual(spend("bash mix.sh", str(self.repo)), 50)
+        for bad in ("nan", "inf", "-5", "1e999", "five"):
+            self.assertEqual(spend(f"npx tsx x.ts --max-usd {bad}", str(self.repo)), 50, bad)
         self.assertEqual(spend("echo 'npx tsx x.ts --max-usd 9'", str(self.repo)), 0)
         self.assertEqual(segments("a 'x; y' && b \"p | q\" # c; d\n(e) &"), ["a 'x; y'", 'b "p | q"', "e"])
+
+    def test_outside_script_flags_are_not_judged_against_merged_code(self):
+        """r2ny0.10: the plan runs a results-folder script and names `--max-budget-usd` (the claude CLI's cap,
+        passed through). It counts as a spend cap, and a script outside the repo is not checked against merged code."""
+        out = self.tmp / "results"
+        out.mkdir()
+        (out / "run_arms.sh").write_text('CAP=$3\nclaude -p "$(cat p)" --model m --max-budget-usd $CAP --output-format json\n')
+        self.plan(f"Runs: `bash {out}/run_arms.sh` and the bare `--max-budget-usd`.", "--other")
+        self.assertEqual(self.hook(f"RUN_CHECK_ITEM=proj-7 bash {out}/run_arms.sh wave 1 --max-budget-usd 8"), (0, ""))
+        self.assertEqual(self.ledger()["total_usd"], 8)
+        code, err = self.hook(f"RUN_CHECK_ITEM=proj-7 bash {out}/run_arms.sh wave 2")
+        self.assertEqual(code, 2)
+        self.assertIn("--max-budget-usd missing from the command", err)
+        self.assertNotIn("absent from merged code", err)
+        self.assertEqual(self.hook(f"bash {out}/run_arms.sh wave 3 --max-budget-usd 45")[0], 2)  # 53: over the limit
 
     def test_spend_replay_refuses_the_crossing_launch_from_an_empty_ledger(self):
         """Recorded launches in order: a hook-refused call and an untimed copy are skipped; 30 then 25 crosses."""

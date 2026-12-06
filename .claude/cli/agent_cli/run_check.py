@@ -17,6 +17,7 @@ origin/main). run_plan_guard.py (PreToolUse Bash) calls check() for every comman
 """
 import datetime
 import json
+import math
 import os
 import re
 import shlex
@@ -33,7 +34,7 @@ SCRIPT = re.compile(r"[\w./~$-]+\.(?:ts|mts|js|mjs|cjs|py|sh|rb)$")
 HEREDOC = re.compile(r"<<(-?)\s*(['\"]?)([A-Za-z_]\w*)\2")
 VAR = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
 # a spend cap: --max-usd, --max-cost, --cap-usd, --usd-cap, --budget-usd ...; never a time cap (--cap 30m)
-CAP = re.compile(r"--(?:(?:max|cap|budget)[-_]?(?:usd|cost|spend|dollars)|(?:usd|cost|spend)[-_](?:cap|max))\b")
+CAP = re.compile(r"--(?:(?:max[-_]budget|max|cap|budget)[-_]?(?:usd|cost|spend|dollars)|(?:usd|cost|spend)[-_](?:cap|max))\b")
 
 
 class Fault(Exception):
@@ -201,44 +202,84 @@ def fill(seg, env):
 
 
 def num(v):
+    """A finite cap of 0 or more, else None (nan, inf, negative and text are charged as unknown)."""
     try:
-        return float(v)
+        x = float(v)
     except (TypeError, ValueError):
         return None
+    return x if math.isfinite(x) and x >= 0 else None
 
 
-def expand(cmd, cwd=".", depth=3, env=None):
-    """The command's segments, each shell script file it runs replaced by that file's segments (up to depth levels),
-    with the run's $1.. and the file's own NAME=value lines filled in."""
-    out, env = [], dict(env or {})
+class Line(str):
+    """A command line from expand(); loop: it runs inside a for/while/until loop; wrapper: it launches a script file
+    whose lines carry their own spend cap (so its cap is not counted twice)."""
+    loop = wrapper = False
+
+
+def bare_words(seg):
+    t = tokens(seg)
+    while t and t[0] in KEYWORDS | {"local", "readonly", "declare", "typeset"}:
+        t = t[1:]
+    return t
+
+
+def settle(text, env):
+    """The value each NAME=value in the text resolves to, wherever it is (an if or case branch included): numbers
+    take the largest, so a cap read from the variable is never under any branch's; a mix of a number and text is
+    unknown (left as $NAME, charged as unknown); text only keeps the shell's own order (None)."""
+    seen, cur = {}, dict(env)
+    for seg in segments(text):
+        t = bare_words(fill(seg, cur))
+        if t and all(ASSIGN.match(w) for w in t):
+            for w in t:
+                k, v = w.split("=", 1)
+                cur[k] = v
+                seen.setdefault(k, []).append(v)
+    out = {}
+    for k, vs in seen.items():
+        nums = [v for v in vs if num(v) is not None]
+        out[k] = max(nums, key=num) if len(nums) == len(vs) else "$" + k if nums else None
+    return out
+
+
+def expand(cmd, cwd=".", depth=3, env=None, loop=False):
+    """The command's lines, with each shell script file it runs expanded after its launching line (up to depth
+    levels), the run's $1.. and the text's NAME=value assignments filled in (settle), and each line inside a loop
+    marked."""
+    out, env, fixed, inloop = [], dict(env or {}), settle(cmd, env or {}), 0
     for seg in segments(cmd):
-        seg = fill(seg, env)
+        seg = Line(fill(seg, env))
         t = tokens(seg)
-        if len(t) == 1 and ASSIGN.match(t[0]):
-            k, v = t[0].split("=", 1)
-            # shortcut: a variable set more than once (U=$2 then [ .. ] && U=4) keeps its largest number, so a cap
-            # read from it is never under the real one; upgrade to a shell interpreter if that over-counts real runs.
-            env[k] = v if num(v) is None or num(env.get(k)) is None else max(v, env[k], key=num)
+        inloop += (t[:1] in (["for"], ["while"], ["until"])) - (t[:1] == ["done"])
+        seg.loop = loop or inloop > 0
+        w = bare_words(seg)
+        if w and all(ASSIGN.match(x) for x in w):
+            for x in w:
+                k, v = x.split("=", 1)
+                env[k] = v if fixed.get(k) is None else fixed[k]
+        out.append(seg)
         path = launched(seg)
         path = path if path and path.endswith(".sh") and depth else None
         full = path and os.path.join(cwd, os.path.expanduser(path))
         if full and os.path.isfile(full):
             args = t[t.index(path) + 1:] if path in t else []
             with open(full, encoding="utf-8", errors="replace") as f:
-                out += expand(f.read(), cwd, depth - 1, {str(k + 1): a for k, a in enumerate(args)})
-        else:
-            out.append(seg)
+                sub = expand(f.read(), cwd, depth - 1, {str(k + 1): a for k, a in enumerate(args)}, seg.loop)
+            seg.wrapper = any(cap_of(x) is not None for x in sub)
+            out += sub
     return out
 
 
 def cap_of(seg):
-    """The spend cap (text) a launching line carries, else None; a flag only named (grep, echo "...") is not one."""
-    if not script(seg):
+    """The spend cap (text) a launching line carries, else None; a flag only named (grep, echo "...") is not one.
+    A line in a loop runs many times: its cap is unknown."""
+    if not script(seg) or getattr(seg, "wrapper", False):
         return None
     t = tokens(seg)
     for k, w in enumerate(t):
         if CAP.match(w):
-            return w.split("=", 1)[1] if "=" in w else (t[k + 1] if k + 1 < len(t) else "")
+            return "loop" if getattr(seg, "loop", False) else (
+                w.split("=", 1)[1] if "=" in w else (t[k + 1] if k + 1 < len(t) else ""))
     return None
 
 
@@ -325,7 +366,9 @@ def check(item, cmd, as_of=None, repo=".", cwd="."):
         got = flags(line)
         # a bare flag counts for the script whose lines carry it; one found on no line is missing from each
         need, source = closest(plans, bare & got | bare - have, got)
-        required |= need
+        full = os.path.realpath(os.path.join(cwd, os.path.expanduser(launched(line))))
+        if full.startswith(os.path.realpath(repo) + os.sep):  # an outside script's or program's flags are not ours
+            required |= need
         d = [f"{f} missing from the command" for f in sorted(need - got)]
         d += [f"{f} extra (in no planned command)" if f not in whole else
               f"{f} extra (not in the closest planned command)" for f in sorted(got - need)]
