@@ -1,5 +1,6 @@
 ---
 name: copy-harness
+disable-model-invocation: true
 description: Install this agent harness into another repo that is already cloned, so /plan, /work, /merged, /handoff and the other skills and commands work there. Use it whenever someone wants to move, copy, port, install, set up or refresh the harness, "our skills", "the workflow" or "the slash commands" in another repo or folder, even if they never say "harness". Invoked via /copy-harness <path-to-repo>.
 ---
 

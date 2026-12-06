@@ -76,6 +76,18 @@ def sha256(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+HIDE_LINE = b"disable-model-invocation: true\n"
+
+
+def unhidden_sha256(path):
+    """sha256 of a SKILL.md without the frontmatter line long-rules.sh link adds right after `---` to hide a skill
+    from the start listing in Long's layer (r2ny0.8); None for any other file."""
+    data = Path(path).read_bytes()
+    if Path(path).name != "SKILL.md" or not data.startswith(b"---\n" + HIDE_LINE):
+        return None
+    return hashlib.sha256(b"---\n" + data[4 + len(HIDE_LINE):]).hexdigest()
+
+
 def glob_match(pattern, path):
     """True when posix path matches pattern: `**` = zero or more whole segments, `*`/`?` within one segment."""
     def m(ps, ss):
@@ -167,7 +179,7 @@ def drift(root, user_dir=None, rows=None):
             have = None
         if have is None:
             out["missing"].append(path)
-        elif have != want:
+        elif have != want and unhidden_sha256(f) != want:
             out["base_edited" if origin == "base" else "addon_edited"].append(path)
 
     def entry(path):
