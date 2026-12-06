@@ -74,6 +74,14 @@ group identical to one already in the installed event; a dict or list meeting
 a different shape at the same key; or no installed settings.json (or one that
 is a symlink in the target).
 
+An optional `<addon>/.basesync` records, per add-on file that shadows a base
+file, the base commit it was last reconciled with: `<.claude-relative path>
+<commit>` per line (blank lines and `#` comments ignored). It is never
+installed and not hashed. After installing, one line per shadowing add-on file
+whose base file changed between its recorded commit and <ref>
+(`stale override: ...`), or that has no line (`unsynced override: ...`), tells
+you to port the base change and set its line to <ref>. Warnings only.
+
 A previous manifest blocks a reinstall (exit 2) unless --force, which deletes
 ONLY the files that manifest lists. Without a manifest, files are overlaid and
 nothing is deleted. A path it would write through a symlink already in the
@@ -119,6 +127,7 @@ def git(repo, *args):
 IGNORE_FILE = ".installignore"
 SKIP_FILE = ".skipbase"
 ADD_FILE = "settings.add.json"
+SYNC_FILE = ".basesync"
 SETTINGS = ".claude/settings.json"
 
 
@@ -139,7 +148,7 @@ def addon_files(addon):
     for s, line in zip(skip, patterns):
         if not any(inside(r, s) for r in rels):
             die(f"{ignore}: line {line!r} matches no add-on file")
-    skip += [Path(IGNORE_FILE), Path(SKIP_FILE), Path(ADD_FILE)]
+    skip += [Path(IGNORE_FILE), Path(SKIP_FILE), Path(ADD_FILE), Path(SYNC_FILE)]
     files = sorted((r.as_posix(), addon / r) for r in rels if not any(inside(r, s) for s in skip))
     for rel, _ in files:
         if Path(rel).name == "task.toml":
@@ -311,6 +320,27 @@ def first_symlink(target, rel):
     return None
 
 
+def stale_overrides(repo, sha, addon, shadowing):
+    """A warning per add-on file in `shadowing` (paths relative to .claude) whose base file changed after the commit
+    its .basesync line records, or that has no line: the override misses those base fixes until they are ported."""
+    f = addon / SYNC_FILE if addon else None
+    synced = dict(ln.split()[:2] for ln in (f.read_text().splitlines() if f and f.is_file() else [])
+                  if len(ln.split()) >= 2 and not ln.startswith("#"))
+    out = []
+    for rel in shadowing:
+        base = synced.get(rel)
+        if base is None:
+            out.append(f"unsynced override: .claude/{rel} has no {SYNC_FILE} line; diff it against base {sha[:7]}, "
+                       f"port what it lacks, then add `{rel} {sha}`")
+            continue
+        r = subprocess.run(["git", "-C", str(repo), "log", "--format=%h", f"{base}..{sha}", "--", f".claude/{rel}"],
+                           capture_output=True, text=True)
+        if r.returncode or r.stdout.strip():
+            why = "unknown commit " + base if r.returncode else "base commits " + " ".join(r.stdout.split())
+            out.append(f"stale override: .claude/{rel} ({why}); port them, then set its {SYNC_FILE} line to {sha}")
+    return out
+
+
 def install(argv):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--commit", required=True)
@@ -338,6 +368,7 @@ def install(argv):
     tar = tarfile.open(fileobj=io.BytesIO(git(args.repo, "archive", sha, ".claude", "AGENTS.md")))
     members = [m for m in tar.getmembers()
                if not any(inside(Path(m.name), Path(x)) for x in EXCLUDED) and not m.isdir()]
+    base_names = {m.name for m in members}
     for line, prefix in skip_paths:
         hit = [m for m in members if inside(Path(m.name), prefix)]
         if not hit:
@@ -457,6 +488,9 @@ def install(argv):
                "addon_sha256": addon_sha256(hashed) if addon else None}
     (target / VERSION).write_text(json.dumps(version) + "\n")
     (target / MANIFEST).write_text("".join(f"{rel}\n" for rel in sorted(planned)))
+
+    for line in stale_overrides(args.repo, sha, addon, [r for r, _ in files or [] if f".claude/{r}" in base_names]):
+        print(line)
 
     print(f"installed agent-workflow {sha} into {target / '.claude'} "
           f"({len(planned) - len(BOOKKEEPING)} files), addon: {addon or 'none'}")

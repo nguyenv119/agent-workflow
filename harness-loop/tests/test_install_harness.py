@@ -172,6 +172,32 @@ class InstallHarnessTest(unittest.TestCase):
         self.assertEqual((target / ".claude/skills/coordinator/SKILL.md").read_text(), "X")
         self.assertEqual((target / ".claude/project-rules.md").read_text(), "rules\n")
 
+    def test_addon_override_is_flagged_until_basesync_records_the_installed_base(self):
+        """
+        An add-on copy of a base file misses every base fix made after it was
+        last reconciled; .basesync records that base commit, and the install
+        names an override with no line or one the base has moved past.
+        """
+        # GIVEN an add-on overriding the coordinator, which base commit 2 changed
+        addon = self.tmp / "addon"
+        (addon / "skills/coordinator").mkdir(parents=True)
+        (addon / "skills/coordinator/SKILL.md").write_text("X")
+        (addon / "project-rules.md").write_text("rules\n")
+        line = "skills/coordinator/SKILL.md"
+        for i, (sync, want) in enumerate([
+                (None, "unsynced override: .claude/skills/coordinator/SKILL.md"),
+                (f"{line} {self.sha1}", "stale override: .claude/skills/coordinator/SKILL.md"),
+                (f"{line} {self.sha2}", None)]):
+            if sync:
+                (addon / ".basesync").write_text(sync + "\n")
+            # WHEN commit 2 is installed
+            out = self.install(self.sha2, self.tmp / f"t{i}", "--addon", str(addon)).stdout
+            # THEN only the override is named, and only until its line names commit 2
+            self.assertNotIn("project-rules.md", out.split("installed agent-workflow")[0])
+            lines = [ln for ln in out.splitlines() if "override:" in ln]
+            self.assertEqual([ln.startswith(want) for ln in lines], [True] if want else [], out)
+            self.assertFalse((self.tmp / f"t{i}/.claude/.basesync").exists())
+
     def test_harness_version_records_commit_and_addon_hash(self):
         """
         HARNESS_VERSION records the full commit sha, the add-on path and the
