@@ -397,8 +397,8 @@ MERGE_METHODS_JQ = '.[] | select(.type == "pull_request") | .parameters.allowed_
 
 
 def merge_method(slug, base):
-    """land's default: merge, unless the base's rulesets allow squash and not merge (Conspectus-Intel/conspectus
-    allows only squash); rules unreadable or silent: merge."""
+    """land's default: merge, unless the base's rulesets allow squash and not merge
+    (a squash-only repo refuses a merge commit); rules unreadable or silent: merge."""
     try:
         out = api([f"repos/{slug}/rules/branches/{quote(base)}", "--jq", MERGE_METHODS_JQ], 60, missing=True)
     except GhError:

@@ -454,7 +454,7 @@ class MergeMethod(unittest.TestCase):
             return pr.merge_method("o/r", "main"), m.call_args[0][0]
 
     def test_squash_only_rules_pick_squash(self):
-        # GIVEN a pull_request rule allowing only squash (Conspectus-Intel/conspectus, 7 Dec) WHEN picked THEN squash
+        # GIVEN a pull_request rule allowing only squash WHEN picked THEN squash
         method, args = self.pick("squash\n")
         self.assertEqual(method, "squash")
         self.assertEqual(args[0], "repos/o/r/rules/branches/main")
