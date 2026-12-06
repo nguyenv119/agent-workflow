@@ -200,11 +200,22 @@ class RunCheck(unittest.TestCase):
             self.assertEqual(self.cli(c)[0], 0, c)
         code, err = self.hook("npx tsx scripts/score.ts --set a --rescore d --out e --max-usd 4 --json")
         self.assertEqual(code, 2)
-        self.assertIn("--out extra", err)
+        self.assertIn("--out extra (not in the closest planned command)", err)
+        self.assertIn(f"closest planned command for score.ts: {grade}", err)
         self.assertNotIn("--only missing", err)
         code, err = self.hook("npx tsx scripts/score.ts --set a --rescore d --json")
         self.assertEqual(code, 2)
         self.assertIn("--max-usd missing from the command", err)
+
+    def test_two_planned_scripts_in_one_command_are_each_checked(self):
+        """One script run as planned does not cover a second planned script run without its flags or cap."""
+        a, b = "npx tsx scripts/score.ts --set a --max-usd 5", "npx tsx scripts/grade.ts --y --max-usd 3"
+        self.plan(f"Run `{a}` then `{b}`.", "--set --max-usd --y")
+        self.assertEqual(self.hook(f"{a} && {b}"), (0, ""))
+        for second in ("npx tsx scripts/grade.ts", "npx tsx scripts/grade.ts --y"):
+            code, err = self.hook(f"{a} && {second}")
+            self.assertEqual(code, 2, second)
+            self.assertIn("--max-usd missing from the command", err)
 
     def test_script_mention_or_uncapped_span_is_not_a_command_of_its_own(self):
         """The plan naming the script, or showing it without the spend cap, never lets a run without the cap through."""

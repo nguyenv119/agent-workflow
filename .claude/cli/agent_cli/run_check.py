@@ -4,7 +4,9 @@ Planned = every code span (`...`) in the item's description and acceptance. Requ
 planned span that runs the same script as the actual command (the closest one, when the item plans several
 commands for that script, such as an ask run and a grade-only run), plus every bare flag span (only `--flag`).
 All the spans' flags together still pass. A span with no flags, or with no spend cap when another span for the
-script has one, is a mention and never a command of its own.
+script has one, is a mention and never a command of its own. A command that runs several planned scripts is
+compared script by script, so one script's flags never stand in for another's. Known limits: any capped planned span is a full command, so a short capped form in the
+plan allows a run without the long form's flags; lines that run the same script are compared with their flags joined.
 Actual = the command, with any shell script file it runs expanded one level; only the lines that run a planned
 script are compared (a lock or wait line around it is not). Differences: a required flag missing, a flag in
 the actual command that no planned span has, a required flag not found anywhere in merged code (git grep on
@@ -181,12 +183,12 @@ def in_code(flag, repo):
 
 
 def closest(mine, bare, have):
-    """The required flag set nearest to the run's flags: one planned command's flags, or all of them joined.
+    """(required flags, where they come from) nearest to the run's flags: one planned command's, or all joined.
     A planned command stands alone only when it has flags and, if any planned command caps spend, a cap too,
     so naming the script in the plan never lets an uncapped run through."""
     any_cap = any(CAP.search(c) for c in mine)
-    alone = [bare | flags(c) for c in mine if flags(c) and (CAP.search(c) or not any_cap)]
-    return min([*alone, set().union(bare, *map(flags, mine))], key=lambda r: len(r ^ have))
+    alone = [(bare | flags(c), c) for c in mine if flags(c) and (CAP.search(c) or not any_cap)]
+    return min([*alone, (set().union(bare, *map(flags, mine)), "all of them joined")], key=lambda r: len(r[0] ^ have))
 
 
 def check(item, cmd, as_of=None, repo=".", cwd="."):
@@ -198,12 +200,20 @@ def check(item, cmd, as_of=None, repo=".", cwd="."):
     hit = [s for s in actual if script(s) in pscripts]
     mine = [c for c in cmds if script(c) in {script(s) for s in hit}]
     have = set().union(*map(flags, hit))
-    required = closest(mine, bare, have)
-    diffs = []
-    if hit:
-        diffs += [f"{f} missing from the command" for f in sorted(required - have)]
-        diffs += [f"{f} extra (in no planned command)" for f in sorted(have - required)]
-        diffs += [f"{f} absent from merged code" for f in sorted(required) if not in_code(f, repo)]
+    whole = set().union(bare, *map(flags, mine))
+    required, diffs = set(), []
+    for name in sorted({script(s) for s in hit}):  # each script's lines against the closest command planned for it
+        plans = [c for c in mine if script(c) == name]
+        got = set().union(*(flags(s) for s in hit if script(s) == name))
+        # a bare flag counts for the script whose lines carry it; one found on no line is missing from each
+        need, source = closest(plans, bare & got | bare - have, got)
+        required |= need
+        d = [f"{f} missing from the command" for f in sorted(need - got)]
+        d += [f"{f} extra (in no planned command)" if f not in whole else
+              f"{f} extra (not in the closest planned command)" for f in sorted(got - need)]
+        diffs += [f"closest planned command for {name}: {source}"] * bool(d and len(plans) > 1) + d
+    diffs = list(dict.fromkeys(diffs))
+    diffs += [f"{f} absent from merged code" for f in sorted(required) if not in_code(f, repo)]
     return {"item": item, "planned": mine or cmds, "bare_flags": sorted(bare), "actual": hit or actual,
             "matched": bool(hit), "differences": diffs}
 
