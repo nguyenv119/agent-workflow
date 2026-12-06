@@ -1,7 +1,10 @@
 """`agent-cli run check`: compare a paid run's command with the commands its work item plans, before it runs.
 
-Planned = every code span (`...`) in the item's description and acceptance. Required flags = every flag of the
-planned spans that run the same script as the actual command, plus every bare flag span (only `--flag`).
+Planned = every code span (`...`) in the item's description and acceptance. Required flags = the flags of one
+planned span that runs the same script as the actual command (the closest one, when the item plans several
+commands for that script, such as an ask run and a grade-only run), plus every bare flag span (only `--flag`).
+All the spans' flags together still pass. A span with no flags, or with no spend cap when another span for the
+script has one, is a mention and never a command of its own.
 Actual = the command, with any shell script file it runs expanded one level; only the lines that run a planned
 script are compared (a lock or wait line around it is not). Differences: a required flag missing, a flag in
 the actual command that no planned span has, a required flag not found anywhere in merged code (git grep on
@@ -177,6 +180,15 @@ def in_code(flag, repo):
     return r.returncode == 0
 
 
+def closest(mine, bare, have):
+    """The required flag set nearest to the run's flags: one planned command's flags, or all of them joined.
+    A planned command stands alone only when it has flags and, if any planned command caps spend, a cap too,
+    so naming the script in the plan never lets an uncapped run through."""
+    any_cap = any(CAP.search(c) for c in mine)
+    alone = [bare | flags(c) for c in mine if flags(c) and (CAP.search(c) or not any_cap)]
+    return min([*alone, set().union(bare, *map(flags, mine))], key=lambda r: len(r ^ have))
+
+
 def check(item, cmd, as_of=None, repo=".", cwd="."):
     """{item, planned, actual, matched, differences}; matched is False when no line runs a planned script."""
     cmds, bare = planned(load_item(item, as_of, cwd))
@@ -185,8 +197,8 @@ def check(item, cmd, as_of=None, repo=".", cwd="."):
     pscripts = {script(c) for c in cmds}
     hit = [s for s in actual if script(s) in pscripts]
     mine = [c for c in cmds if script(c) in {script(s) for s in hit}]
-    required = set().union(bare, *map(flags, mine))
     have = set().union(*map(flags, hit))
+    required = closest(mine, bare, have)
     diffs = []
     if hit:
         diffs += [f"{f} missing from the command" for f in sorted(required - have)]

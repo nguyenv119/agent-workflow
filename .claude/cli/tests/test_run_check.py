@@ -180,6 +180,42 @@ class RunCheck(unittest.TestCase):
                         ("node --import ./reg.mjs a.ts", "a.ts")):
             self.assertEqual(script(c), want, c)
 
+    def plan(self, desc, code):
+        (self.tmp / "item.json").write_text(json.dumps(
+            {"id": "proj-7", "status": "in_progress", "description": desc, "acceptance_criteria": ""}))
+        (self.repo / "score.ts").write_text(code + "\n")
+        g = lambda *a: subprocess.run(["git", "-C", str(self.repo), "-c", "user.email=t@t", "-c", "user.name=t", *a],
+                                      check=True, capture_output=True)
+        g("commit", "-qam", "plan")
+        g("update-ref", "refs/remotes/origin/main", "HEAD")
+
+    def test_item_with_two_planned_commands_passes_either_one(self):
+        """An ask run and a grade-only run of one script: each planned command passes as written, all flags joined
+        still pass, and a mix is refused with the differences from the closest planned command."""
+        ask = "npx tsx scripts/score.ts --set a --only r1 --out d --max-usd 9 --json"
+        grade = "npx tsx scripts/score.ts --set a --rescore d --max-usd 4 --json"
+        self.plan(f"Ask with `{ask}`, then grade with `{grade}`.", "--set --only --out --rescore --max-usd --json")
+        for c in (ask, grade, ask + " --rescore d"):
+            self.assertEqual(self.hook(c), (0, ""), c)
+            self.assertEqual(self.cli(c)[0], 0, c)
+        code, err = self.hook("npx tsx scripts/score.ts --set a --rescore d --out e --max-usd 4 --json")
+        self.assertEqual(code, 2)
+        self.assertIn("--out extra", err)
+        self.assertNotIn("--only missing", err)
+        code, err = self.hook("npx tsx scripts/score.ts --set a --rescore d --json")
+        self.assertEqual(code, 2)
+        self.assertIn("--max-usd missing from the command", err)
+
+    def test_script_mention_or_uncapped_span_is_not_a_command_of_its_own(self):
+        """The plan naming the script, or showing it without the spend cap, never lets a run without the cap through."""
+        self.plan("Run `npx tsx scripts/score.ts --set a --max-usd 5`; see `scripts/score.ts`, `npx tsx scripts/score.ts` "
+                  "and the dry form `npx tsx scripts/score.ts --set a`.", "--set --max-usd")
+        self.assertEqual(self.hook("npx tsx scripts/score.ts --set a --max-usd 5"), (0, ""))
+        for c in ("npx tsx scripts/score.ts", "npx tsx scripts/score.ts --set a"):
+            code, err = self.hook(c)
+            self.assertEqual(code, 2, c)
+            self.assertIn("--max-usd missing from the command", err)
+
     def test_hook_refuses_capped_run_matching_no_item(self):
         code, err = self.hook("python3 other.py --max-usd 3")
         self.assertEqual(code, 2)
