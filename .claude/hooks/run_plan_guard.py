@@ -1,13 +1,24 @@
 #!/usr/bin/env python3
 """PreToolUse Bash: refuse a run of a script that an in-progress work item plans (directly, or inside a script
-file the command runs, one level deep) when the command differs from that plan. A run carrying a spend cap that
+file the command runs, up to three levels deep) when the command differs from that plan. A run carrying a spend cap that
 matches no item is refused too; any other command is left alone. Exit 2 refuses; the reason goes to stderr.
 
 The item: RUN_CHECK_ITEM=<id> in the command or the environment, else every in-progress item whose planned
 commands run the same script; the run goes ahead when one of them shows no differences.
 There is no run-anyway switch: a differing run waits for a plan change, which the refusal says to suggest to
 whoever owns the plan ($RUN_CHECK_ROUTE replaces that wording, so a project can name its plan owner).
+RUN_CHECK_ITEM counts only as a real assignment (prefix or export), never as text in a quote or heredoc. A capped
+run whose item lookup faults (bd down) goes ahead with a warning; a named item bd does not know is refused
+("no work item <id>; file it or fix the id").
+
+Spend: the caps on a run's launching lines (rc.spend) add up per work item in a ledger, one JSON file per item:
+$RUN_CHECK_STATE/spend/<item>.json (default ~/.claude/run-check/spend/). Under $50 in total a run starts; a run that
+would take the item to $50 or more is refused with the line Long types to approve it, `approve spend <item> <usd>`.
+Long's typed line is recorded by the long-only spend_approve.py hook in ~/.claude/approvals/spend.log; this hook
+only reads that log (a missing log is no approval) and lets the run start when an approval for the item is at least
+the new total.
 """
+import fcntl
 import json
 import os
 import re
@@ -19,6 +30,8 @@ sys.path.insert(0, str(Path(os.path.abspath(__file__)).parents[1] / "cli"))
 from agent_cli import run_check as rc  # noqa: E402
 
 NAME = "name the item with RUN_CHECK_ITEM=<id>"
+LIMIT = 50.0
+APPROVALS = "~/.claude/approvals/spend.log"
 
 
 def route():
@@ -26,8 +39,60 @@ def route():
 
 
 def var(cmd, name):
-    m = re.search(rf"\b{name}=(?:'([^']*)'|\"([^\"]*)\"|(\S+))", cmd)
-    return next(g for g in m.groups() if g is not None) if m else os.environ.get(name)
+    """The value of a real `name=` assignment in the command (prefix or export), else the environment's."""
+    for seg in rc.segments(cmd):
+        for w in rc.tokens(seg):
+            if w == "export":
+                continue
+            if not rc.ASSIGN.match(w):
+                break
+            if w.startswith(name + "="):
+                return w.split("=", 1)[1]
+    return os.environ.get(name)
+
+
+def usd(x):
+    return f"{x:.2f}".rstrip("0").rstrip(".")
+
+
+def approved(item):
+    """The largest total Long approved for the item (read only; a missing log is no approval)."""
+    try:
+        with open(os.path.expanduser(APPROVALS), encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return 0.0
+    return max((float(v) for v in re.findall(rf"approve spend {re.escape(item)} (\d+(?:\.\d+)?)(?!\S)", text, re.I)),
+               default=0.0)
+
+
+def ledger(item):
+    d = os.path.join(os.path.expanduser(os.environ.get("RUN_CHECK_STATE") or "~/.claude/run-check"), "spend")
+    return os.path.join(d, re.sub(r"[^\w.-]", "_", item) + ".json")
+
+
+def charge(item, cost, cmd):
+    """(allow, message): add the run's caps to the item's ledger, or refuse the launch that reaches LIMIT."""
+    p = ledger(item)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p + ".lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            with open(p, encoding="utf-8") as f:
+                led = json.load(f)
+        except (OSError, ValueError):
+            led = {"item": item, "total_usd": 0.0, "launches": []}
+        total = round(led["total_usd"] + cost, 2)
+        if total >= LIMIT and total > approved(item):
+            return False, (f"spend limit: this run's caps (${usd(cost)}) take {item} to ${usd(total)} "
+                           f"(${usd(led['total_usd'])} already started; limit ${usd(LIMIT)}). Ask Long to type "
+                           f"this line in his own prompt, then run again:\napprove spend {item} {usd(total)}")
+        led["total_usd"] = total
+        led["launches"].append({"usd": cost, "total_usd": total, "command": cmd[:300]})
+        with open(p + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(led, f, indent=1)
+        os.replace(p + ".tmp", p)
+    return True, ""
 
 
 def candidates(cmd, cwd):
@@ -57,7 +122,7 @@ def folder(cmd, cwd):
 def decide(cmd, cwd):
     """(allow, message)."""
     cwd = folder(cmd, cwd)
-    if re.search(r"\bagent-cli run check\b", cmd):  # the check itself only reads
+    if any(rc.tokens(s)[:3] == ["agent-cli", "run", "check"] for s in rc.segments(cmd)):  # the check only reads
         return True, ""
     if not any(rc.script(s) for s in rc.expand(cmd, cwd)):
         return True, ""
@@ -69,15 +134,24 @@ def decide(cmd, cwd):
             return True, ""  # an ordinary script no item plans
         results = [rc.check(i, cmd, repo=cwd, cwd=cwd) for i in ids]
     except (rc.Fault, OSError, ValueError) as e:
-        if not cap and not named:
-            return True, ""  # shortcut: an uncapped run is let through when bd is down, so a bd fault never stops all scripts
-        return False, f"run check could not run ({e}); fix the fault or {NAME}"
+        if named and re.search(rf"\bIssue {re.escape(named)} not found\b", str(e)):  # bd show's wording
+            return False, f"no work item {named}; file it or fix the id"
+        if not cap:
+            return True, ""  # shortcut: with bd down an uncapped run of a planned script goes unchecked, refuse it once bd faults are rare
+        warn = f"warning: run check could not run ({e}); the capped run goes ahead unchecked"
+        if named:  # the ledger needs no bd
+            ok, msg = charge(named, rc.spend(cmd, cwd), cmd)
+            return ok, msg or warn
+        return True, warn
     results = [r for r in results if r["matched"] or named]
     for r in results:
         if not r["matched"]:
             r["differences"] = [f"no line of the command runs a script {r['item']} plans"]
-    if any(not r["differences"] for r in results):
-        return True, ""
+    ok = [r["item"] for r in results if not r["differences"]]
+    if ok:
+        return charge(ok[0], rc.spend(cmd, cwd), cmd) if cap else (True, "")
+    if not results and not cap:
+        return True, ""  # no line is the planned command (another subcommand, a mention) and nothing is capped
     if not results:
         return False, f"capped run matches no in-progress item's planned command; {NAME}, or {route()}"
     lines = "\n".join(f"{r['item']}:\n  " + "\n  ".join(r["differences"]) for r in results)
@@ -93,7 +167,10 @@ def main():
     if p.get("tool_name") != "Bash":
         return 0
     allow, msg = decide((p.get("tool_input") or {}).get("command") or "", p.get("cwd") or os.getcwd())
-    if msg:
+    if msg and allow:  # a warning on a run that goes ahead: stdout JSON reaches the model, stderr on exit 0 does not
+        print(json.dumps({"systemMessage": f"run_plan_guard: {msg}", "hookSpecificOutput": {
+            "hookEventName": "PreToolUse", "additionalContext": f"run_plan_guard: {msg}"}}))
+    elif msg:
         sys.stderr.write(f"run_plan_guard: {msg}\n")
     return 0 if allow else 2
 
