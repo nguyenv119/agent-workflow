@@ -3,12 +3,15 @@
 Planned = every code span (`...`) in the item's description and acceptance. Required flags = the flags of one
 planned span that runs the same script as the actual command (the closest one, when the item plans several
 commands for that script, such as an ask run and a grade-only run), plus every bare flag span (only `--flag`).
-All the spans' flags together still pass. A span with no flags, or with no spend cap when another span for the
-script has one, is a mention and never a command of its own. A command that runs several planned scripts is
-compared script by script, so one script's flags never stand in for another's. Known limits: any capped planned span is a full command, so a short capped form in the
-plan allows a run without the long form's flags; lines that run the same script are compared with their flags joined.
-Actual = the command, with any shell script file it runs expanded one level; only the lines that run a planned
-script are compared (a lock or wait line around it is not). Differences: a required flag missing, a flag in
+All the spans' flags together still pass. A span with no flags, with no spend cap when another span
+for the script has one, whose flags are a strict subset of another span's for the script, or whose command word is a
+bare file name (`lane_items.py add`, prose), is a mention and never a command of its own. A line whose subcommand
+(`lane_items.py add ...`) no planned command for the script has is not that command and is not compared. Each line
+that runs a planned script is compared on its own, so one script's flags never stand in for another's and two lines
+running one script never pool their flags.
+Actual = the command split the way the shell does (quoted text and heredoc bodies stay inside their line and never
+count as a launch), with any shell script file it runs expanded up to three levels, its $1.. and simple VAR=value
+assignments filled in; only the lines that run a planned script are compared (a lock or wait line around it is not). Differences: a required flag missing, a flag in
 the actual command that no planned span has, a required flag not found anywhere in merged code (git grep on
 origin/main). run_plan_guard.py (PreToolUse Bash) calls check() for every command that runs a planned script.
 """
@@ -27,7 +30,8 @@ EXAMPLES = ["agent-cli run check proj-12 -- npx tsx scripts/score.ts --set a --m
 SPAN = re.compile(r"`([^`\n]+)`")
 FLAG = re.compile(r"^--[A-Za-z][\w-]*")
 SCRIPT = re.compile(r"[\w./~$-]+\.(?:ts|mts|js|mjs|cjs|py|sh|rb)$")
-SEGMENT = re.compile(r"\s*(?:&&|\|\||;|\||\n)\s*")
+HEREDOC = re.compile(r"<<(-?)\s*(['\"]?)([A-Za-z_]\w*)\2")
+VAR = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
 # a spend cap: --max-usd, --max-cost, --cap-usd, --usd-cap, --budget-usd ...; never a time cap (--cap 30m)
 CAP = re.compile(r"--(?:(?:max|cap|budget)[-_]?(?:usd|cost|spend|dollars)|(?:usd|cost|spend)[-_](?:cap|max))\b")
 
@@ -76,7 +80,54 @@ def load_item(item, as_of=None, cwd="."):
 
 
 def segments(text):
-    return [s for s in SEGMENT.split(text) if s.strip()]
+    """The simple commands of a shell text: split on ; & | && || ( ) and newlines outside quotes; quoted text stays
+    whole inside its command, heredoc bodies and # comments are dropped."""
+    out, cur, q, docs, i, n = [], [], None, [], 0, len(text)
+
+    def end():
+        if "".join(cur).strip():
+            out.append("".join(cur).strip())
+        cur.clear()
+    while i < n:
+        c = text[i]
+        if q:
+            cur.append(c)
+            if c == "\\" and q == '"' and i + 1 < n:
+                cur.append(text[i + 1])
+                i += 1
+            elif c == q:
+                q = None
+        elif c == "\\" and i + 1 < n:
+            cur.append(text[i:i + 2] if text[i + 1] != "\n" else " ")
+            i += 1
+        elif c in "'\"":
+            q = c
+            cur.append(c)
+        elif c == "#" and (not cur or cur[-1].isspace()):
+            while i + 1 < n and text[i + 1] != "\n":
+                i += 1
+        elif text.startswith("<<", i) and not text.startswith("<<<", i) and HEREDOC.match(text, i):
+            m = HEREDOC.match(text, i)
+            docs.append((m[3], m[1]))
+            i = m.end() - 1
+        elif c == "\n":
+            end()
+            for word, dash in docs:  # skip each heredoc body up to its closing word
+                while i < n:
+                    j = text.find("\n", i + 1)
+                    j = n if j < 0 else j
+                    line = text[i + 1:j]
+                    i = j
+                    if (line.strip() if dash else line.rstrip()) == word:
+                        break
+            docs = []
+        elif c in ";&|()":
+            end()
+        else:
+            cur.append(c)
+        i += 1
+    end()
+    return out
 
 
 def tokens(seg):
@@ -94,7 +145,9 @@ RUNNERS = {"tsx", "ts-node", "node", "python", "python3", "bash", "sh", "zsh", "
 WRAPPERS = {"env", "nice", "nohup", "time", "timeout", "npx", "exec", "sudo", "command", "npm", "yarn", "bunx", "uv",
             "poetry", "xargs"}
 ASSIGN = re.compile(r"^[A-Za-z_]\w*=")
-TAKES_VALUE = {"--tsconfig", "--import", "--require", "-r", "--loader", "--env-file"}  # a script-like value, not the run
+KEYWORDS = {"do", "then", "else", "elif", "if", "while", "until", "!", "{", "}", "export"}
+SUBCOMMANDS = {"exec", "run", "watch", "x", "dlx"}  # a runner's own subcommand before the script
+TAKES_VALUE = {"--tsconfig", "--import", "--require", "-r", "--loader", "--env-file", "--prefix"}  # a script-like value, not the run
 
 
 def launcher(w):
@@ -112,7 +165,7 @@ def launched(seg):
     i = 0
     while i < len(t):
         j = t.index("--", i) + 1 if "--" in t[i:] else len(t)
-        if ASSIGN.match(t[i]):
+        if ASSIGN.match(t[i]) or t[i] in KEYWORDS:
             i += 1
         elif not launcher(t[i]) and not SCRIPT.match(t[i]) and j < len(t) and launcher(t[j]):
             i = j
@@ -124,10 +177,17 @@ def launched(seg):
         return t[i]
     if not launcher(t[i]):
         return None
-    # wrapper and runner flags, their values and subcommands (npx -y, npm --prefix w exec, tsx watch) come first
+    # wrapper and runner flags, their values and subcommands (npx -y, npm --prefix w exec, tsx watch) come first;
+    # another program's name (npx vitest run a.test.ts, npx tsc) means no script is launched
     rest = t[i + 1:]
-    return next((x for k, x in enumerate(rest) if SCRIPT.match(x) and (k == 0 or rest[k - 1] not in TAKES_VALUE)),
-                None)
+    for k, x in enumerate(rest):
+        if k and rest[k - 1] in TAKES_VALUE:
+            continue
+        if SCRIPT.match(x):
+            return x
+        if re.fullmatch(r"[a-z][\w.-]*", x) and not launcher(x) and x not in SUBCOMMANDS:
+            return None
+    return None
 
 
 def script(seg):
@@ -136,24 +196,62 @@ def script(seg):
     return p and os.path.basename(p)
 
 
-def expand(cmd, cwd="."):
-    """The command's segments, each shell script file it runs replaced by that file's lines (one level)."""
-    out = []
+def fill(seg, env):
+    return VAR.sub(lambda m: env.get(m[1] or m[2], m[0]), seg)
+
+
+def num(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def expand(cmd, cwd=".", depth=3, env=None):
+    """The command's segments, each shell script file it runs replaced by that file's segments (up to depth levels),
+    with the run's $1.. and the file's own NAME=value lines filled in."""
+    out, env = [], dict(env or {})
     for seg in segments(cmd):
+        seg = fill(seg, env)
+        t = tokens(seg)
+        if len(t) == 1 and ASSIGN.match(t[0]):
+            k, v = t[0].split("=", 1)
+            # shortcut: a variable set more than once (U=$2 then [ .. ] && U=4) keeps its largest number, so a cap
+            # read from it is never under the real one; upgrade to a shell interpreter if that over-counts real runs.
+            env[k] = v if num(v) is None or num(env.get(k)) is None else max(v, env[k], key=num)
         path = launched(seg)
-        path = path if path and path.endswith(".sh") else None
+        path = path if path and path.endswith(".sh") and depth else None
         full = path and os.path.join(cwd, os.path.expanduser(path))
         if full and os.path.isfile(full):
+            args = t[t.index(path) + 1:] if path in t else []
             with open(full, encoding="utf-8", errors="replace") as f:
-                out += [s for line in f for s in segments(line.split("#!")[0])]
+                out += expand(f.read(), cwd, depth - 1, {str(k + 1): a for k, a in enumerate(args)})
         else:
             out.append(seg)
     return out
 
 
+def cap_of(seg):
+    """The spend cap (text) a launching line carries, else None; a flag only named (grep, echo "...") is not one."""
+    if not script(seg):
+        return None
+    t = tokens(seg)
+    for k, w in enumerate(t):
+        if CAP.match(w):
+            return w.split("=", 1)[1] if "=" in w else (t[k + 1] if k + 1 < len(t) else "")
+    return None
+
+
 def capped(cmd, cwd="."):
     """A line that runs a script with a spend cap (a grep or commit message naming the flag is not one)."""
-    return any(CAP.search(s) and script(s) for s in expand(cmd, cwd))
+    return any(cap_of(s) is not None for s in expand(cmd, cwd))
+
+
+def spend(cmd, cwd=".", unknown=50.0):
+    """USD the command may spend: the sum of the caps on its launching lines; a cap that is not a number after
+    filling in variables (set in a loop, read from a file) counts as `unknown`, so it needs approval."""
+    caps = [cap_of(s) for s in expand(cmd, cwd)]
+    return round(sum(unknown if num(c) is None else num(c) for c in caps if c is not None), 2)
 
 
 def git_root(cwd):
@@ -170,8 +268,21 @@ def git_root(cwd):
 def planned(fields):
     spans = [s for k in ("description", "acceptance_criteria") for s in SPAN.findall(fields.get(k) or "")]
     bare = {s.strip() for s in spans if FLAG.fullmatch(s.strip())}
-    cmds = [seg for s in spans for seg in segments(s) if script(seg)]
+    # a bare file name as the command word (`lane_items.py add`) is prose naming the script, not a runnable command
+    cmds = [seg for s in spans for seg in segments(s) if script(seg) and not bare_name(seg)]
     return cmds, bare
+
+
+def bare_name(seg):
+    t = [w for w in tokens(seg) if not ASSIGN.match(w)]
+    return bool(t) and t[0] == launched(seg) and "/" not in t[0]
+
+
+def subcommand(seg):
+    """The plain word right after the launched script (`lane_items.py add ...` -> add), else None."""
+    t, p = tokens(seg), launched(seg)
+    k = t.index(p) + 1 if p in t else len(t)
+    return t[k] if k < len(t) and re.fullmatch(r"[a-z][a-z-]*", t[k]) else None
 
 
 def in_code(flag, repo):
@@ -187,7 +298,8 @@ def closest(mine, bare, have):
     A planned command stands alone only when it has flags and, if any planned command caps spend, a cap too,
     so naming the script in the plan never lets an uncapped run through."""
     any_cap = any(CAP.search(c) for c in mine)
-    alone = [(bare | flags(c), c) for c in mine if flags(c) and (CAP.search(c) or not any_cap)]
+    alone = [(bare | flags(c), c) for c in mine if flags(c) and (CAP.search(c) or not any_cap)
+             and not any(flags(c) < flags(o) for o in mine)]  # a short form of a longer planned command is a mention
     return min([*alone, (set().union(bare, *map(flags, mine)), "all of them joined")], key=lambda r: len(r[0] ^ have))
 
 
@@ -196,15 +308,21 @@ def check(item, cmd, as_of=None, repo=".", cwd="."):
     cmds, bare = planned(load_item(item, as_of, cwd))
     repo = git_root(repo)
     actual = expand(cmd, cwd)
-    pscripts = {script(c) for c in cmds}
-    hit = [s for s in actual if script(s) in pscripts]
+    subs = {}
+    for c in cmds:
+        subs.setdefault(script(c), set()).add(subcommand(c))
+    # a line with a subcommand no planned command for its script has (lane_items.py add vs planned waits) is another use
+    hit = [s for s in actual if script(s) in subs and (not subcommand(s) or subcommand(s) in subs[script(s)]
+                                                       or subs[script(s)] == {None})]
     mine = [c for c in cmds if script(c) in {script(s) for s in hit}]
     have = set().union(*map(flags, hit))
     whole = set().union(bare, *map(flags, mine))
     required, diffs = set(), []
-    for name in sorted({script(s) for s in hit}):  # each script's lines against the closest command planned for it
+    for line in hit:  # each line against the closest command planned for its script (and subcommand)
+        name = script(line)
         plans = [c for c in mine if script(c) == name]
-        got = set().union(*(flags(s) for s in hit if script(s) == name))
+        plans = [c for c in plans if subcommand(c) == subcommand(line)] or plans
+        got = flags(line)
         # a bare flag counts for the script whose lines carry it; one found on no line is missing from each
         need, source = closest(plans, bare & got | bare - have, got)
         required |= need
