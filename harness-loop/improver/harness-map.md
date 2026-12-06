@@ -34,7 +34,7 @@ The derived list of what /work loads is `WORK_LOADED` in `harness-loop/loop.py` 
 | Hook | Fires | Enforces |
 |---|---|---|
 | `enforce-reviewer-standards.sh` | PreToolUse, Agent | Blocks a reviewer spawn whose prompt lacks its `SKILL.md` reference and the injected checklist content |
-| `run_plan_guard.py` | PreToolUse, Bash | Refuses a run of a script an in-progress work item plans when its flags differ from the plan (missing, extra, or absent from merged code), and a spend-capped run that matches no item; no run-anyway override; the refusal says to suggest the plan change to the plan's owner (`RUN_CHECK_ROUTE` rewords it). Logic in `agent-cli run check`. |
+| `run_plan_guard.py` | PreToolUse, Bash | Refuses a run of a script an in-progress work item plans when its flags differ from the plan (missing, extra, or absent from merged code; an item that plans several commands for one script is matched on the closest one), and a spend-capped run that matches no item; no run-anyway override; the refusal says to suggest the plan change to the plan's owner (`RUN_CHECK_ROUTE` rewords it). Logic in `agent-cli run check`. |
 | `bd-dolt-pull.sh` | PreToolUse, Bash | Pulls the beads Dolt remote before a `bd` command (never blocks) |
 | `bd-dolt-push.sh` | PostToolUse, Bash | Pushes the beads Dolt remote after a `bd` write (never blocks) |
 | `save-compact-summary.sh` | PostCompact | Saves the compaction summary as a handoff file |
