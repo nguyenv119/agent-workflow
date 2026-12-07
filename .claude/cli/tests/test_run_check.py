@@ -68,7 +68,7 @@ class RunCheck(unittest.TestCase):
         g("update-ref", "refs/remotes/origin/main", "HEAD")
         self.env = dict(os.environ, PATH=f"{self.tmp / 'bin'}:{os.environ['PATH']}", FAKE_BD_DIR=str(self.tmp),
                         OLD=OLD, HOME=str(self.tmp))
-        for k in ("RUN_CHECK_STATE", "RUN_CHECK_ITEM", "RUN_CHECK_ACCEPT", "RUN_CHECK_ROUTE", "RUN_CHECK_DIR", "BD_NEEDS"):
+        for k in ("RUN_CHECK_STATE", "RUN_CHECK_ITEM", "RUN_CHECK_ACCEPT", "RUN_CHECK_ROUTE", "RUN_CHECK_DIR", "BD_NEEDS", "RUN_CHECK_SPEND_LIMIT"):
             self.env.pop(k, None)
 
     def cli(self, *cmd, extra=()):
@@ -328,6 +328,13 @@ class RunCheck(unittest.TestCase):
         code, err = self.hook("bash one.sh $(cat n)")
         self.assertEqual(code, 2)
         self.assertIn("may spend up to $99.5;", err)
+
+    def test_spend_limit_inf_allows_and_still_ledgers(self):
+        """RUN_CHECK_SPEND_LIMIT=inf: a $100 cap run starts and is still recorded in the ledger."""
+        self.plan(DESC, "--set --fresh --max-usd --json")
+        self.env["RUN_CHECK_SPEND_LIMIT"] = "inf"
+        self.assertEqual(self.hook(self.RUN.format(100)), (0, ""))
+        self.assertEqual(self.ledger()["total_usd"], 100)
 
     def test_longs_approval_lets_the_run_over_50_start(self):
         """An approval line (any case) at or over the new total lets the run start; past it, refused again."""
