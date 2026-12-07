@@ -17,6 +17,7 @@ would take the item to $50 or more is refused until Long says yes in chat (Long,
 the agent asks him, then runs again with SPEND_YES='<his words>' in front of the command, and the words go in the
 ledger. An older `approve spend <item> <usd>` line in ~/.claude/approvals/spend.log (recorded by the long-only
 spend_approve.py hook) still counts when it is at least the new total.
+$RUN_CHECK_SPEND_LIMIT replaces the $50 limit; "inf" turns spend refusals off (the ledger still records every run).
 """
 import fcntl
 import json
@@ -30,7 +31,7 @@ sys.path.insert(0, str(Path(os.path.abspath(__file__)).parents[1] / "cli"))
 from agent_cli import run_check as rc  # noqa: E402
 
 NAME = "name the item with RUN_CHECK_ITEM=<id>"
-LIMIT = 50.0
+LIMIT = float(os.environ.get("RUN_CHECK_SPEND_LIMIT") or 50)  # "inf": never refuse on spend, still ledger
 APPROVALS = "~/.claude/approvals/spend.log"
 
 
