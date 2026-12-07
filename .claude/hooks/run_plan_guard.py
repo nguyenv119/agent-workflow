@@ -13,10 +13,10 @@ run whose item lookup faults (bd down) goes ahead with a warning; a named item b
 
 Spend: the caps on a run's launching lines (rc.spend) add up per work item in a ledger, one JSON file per item:
 $RUN_CHECK_STATE/spend/<item>.json (default ~/.claude/run-check/spend/). Under $50 in total a run starts; a run that
-would take the item to $50 or more is refused with the line Long types to approve it, `approve spend <item> <usd>`.
-Long's typed line is recorded by the long-only spend_approve.py hook in ~/.claude/approvals/spend.log; this hook
-only reads that log (a missing log is no approval) and lets the run start when an approval for the item is at least
-the new total.
+would take the item to $50 or more is refused until Long says yes in chat (Long, 8 Dec: no special line to type);
+the agent asks him, then runs again with SPEND_YES='<his words>' in front of the command, and the words go in the
+ledger. An older `approve spend <item> <usd>` line in ~/.claude/approvals/spend.log (recorded by the long-only
+spend_approve.py hook) still counts when it is at least the new total.
 """
 import fcntl
 import json
@@ -83,12 +83,17 @@ def charge(item, cost, cmd):
         except (OSError, ValueError):
             led = {"item": item, "total_usd": 0.0, "launches": []}
         total = round(led["total_usd"] + cost, 2)
-        if total >= LIMIT and total > approved(item):
+        yes = var(cmd, "SPEND_YES")
+        if total >= LIMIT and total > approved(item) and not yes:
             return False, (f"spend limit: this run's caps (${usd(cost)}) take {item} to ${usd(total)} "
-                           f"(${usd(led['total_usd'])} already started; limit ${usd(LIMIT)}). Ask Long to type "
-                           f"this line in his own prompt, then run again:\napprove spend {item} {usd(total)}")
+                           f"(${usd(led['total_usd'])} already started; limit ${usd(LIMIT)}). Ask Long in chat whether "
+                           f"{item} may spend up to ${usd(total)}; after his yes, run again with "
+                           f"SPEND_YES='<his words>' in front of the command.")
         led["total_usd"] = total
-        led["launches"].append({"usd": cost, "total_usd": total, "command": cmd[:300]})
+        launch = {"usd": cost, "total_usd": total, "command": cmd[:300]}
+        if yes:
+            launch["yes"] = yes
+        led["launches"].append(launch)
         with open(p + ".tmp", "w", encoding="utf-8") as f:
             json.dump(led, f, indent=1)
         os.replace(p + ".tmp", p)

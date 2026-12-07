@@ -313,7 +313,7 @@ class RunCheck(unittest.TestCase):
     RUN = "npx tsx scripts/score.ts --set a --fresh --max-usd {} --json"
 
     def test_spend_adds_up_per_item_and_refuses_the_crossing_launch(self):
-        """Caps (read through nested scripts and $1) add up; the launch reaching $50 is refused with the typed line
+        """Caps (read through nested scripts and $1) add up; the launch reaching $50 is refused with the ask-Long text
         and charges nothing; a cap that is no number counts as the whole limit."""
         self.plan(DESC, "--set --fresh --max-usd --json")
         (self.repo / "one.sh").write_text("U=$1\n" + self.RUN.format("$U") + "\n")
@@ -322,12 +322,12 @@ class RunCheck(unittest.TestCase):
         self.assertEqual(self.ledger()["total_usd"], 35)
         code, err = self.hook("bash one.sh 15")
         self.assertEqual(code, 2)
-        self.assertIn("\napprove spend proj-7 50\n", err)
+        self.assertIn("Ask Long in chat whether proj-7 may spend up to $50;", err)
         self.assertEqual(self.ledger()["total_usd"], 35)
         self.assertEqual(self.hook(self.RUN.format(14.5)), (0, ""))  # 49.5 still under
         code, err = self.hook("bash one.sh $(cat n)")
         self.assertEqual(code, 2)
-        self.assertIn("approve spend proj-7 99.5", err)
+        self.assertIn("may spend up to $99.5;", err)
 
     def test_longs_approval_lets_the_run_over_50_start(self):
         """An approval line (any case) at or over the new total lets the run start; past it, refused again."""
@@ -340,7 +340,17 @@ class RunCheck(unittest.TestCase):
         self.assertEqual(self.hook(self.RUN.format(10)), (0, ""))  # 55 <= 60
         code, err = self.hook(self.RUN.format(5.5))
         self.assertEqual(code, 2)
-        self.assertIn("approve spend proj-7 60.5", err)
+        self.assertIn("may spend up to $60.5;", err)
+
+    def test_longs_chat_yes_lets_the_crossing_run_start(self):
+        """Long, 8 Dec: after his yes in chat the agent reruns with SPEND_YES; the run starts and the ledger keeps it."""
+        self.plan(DESC, "--set --fresh --max-usd --json")
+        self.assertEqual(self.hook(self.RUN.format(45)), (0, ""))
+        self.assertEqual(self.hook(self.RUN.format(10))[0], 2)
+        self.assertEqual(self.hook("SPEND_YES='yes go' " + self.RUN.format(10)), (0, ""))
+        led = self.ledger()
+        self.assertEqual((led["total_usd"], led["launches"][-1]["yes"]), (55, "yes go"))
+        self.assertNotIn("yes", led["launches"][0])
 
     def test_spend_sums_shell_split_caps(self):
         """Caps sum across lines and nested scripts; a variable takes its largest value from any branch (never
@@ -394,8 +404,8 @@ class RunCheck(unittest.TestCase):
         self.assertEqual(r.returncode, 0)
         self.assertEqual([(x["cost_usd"], x["allowed"]) for x in out["launches"]], [(30, True), (25, False), (10, True)])
         self.assertEqual(out["checks"], {"first_refusal_is_crossing": True, "allowed_before_first_refusal_usd": 30,
-                                         "every_refusal_prints_typed_line": True})
-        self.assertIn("approve spend proj-7 55", out["launches"][1]["refusal"])
+                                         "every_refusal_asks_long": True})
+        self.assertIn("may spend up to $55;", out["launches"][1]["refusal"])
         self.assertEqual(len(out["hook_sha256"]), 64)
         self.assertFalse((self.tmp / ".claude" / "run-check").exists())
 

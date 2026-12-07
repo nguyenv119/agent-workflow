@@ -7,7 +7,7 @@ its cost is rc.spend (caps summed through the script files it runs). With --sibl
 same folder whose first prompt names the item are read too and listed. Each launch goes through the hook's charge()
 with a temporary ledger and a temporary HOME (no approvals), so nothing real is written.
 Prints, per launch, its cost, the running total, allowed or refused and the refusal text; and the checks: the first
-refusal is the crossing launch, the allowed costs before it sum under the limit, every refusal prints the typed line.
+refusal is the crossing launch, the allowed costs before it sum under the limit, every refusal says to ask Long in chat.
 """
 import argparse
 import glob
@@ -86,7 +86,7 @@ def replay(item, transcripts, siblings):
     checks = {
         "first_refusal_is_crossing": bool(refusals) and refusals[0]["would_reach_usd"] >= hook.LIMIT > before,
         "allowed_before_first_refusal_usd": before,
-        "every_refusal_prints_typed_line": all(re.search(rf"^approve spend {re.escape(item)} [\d.]+$", r["refusal"], re.M)
+        "every_refusal_asks_long": all(re.search(rf"Ask Long in chat whether {re.escape(item)} may spend up to \$[\d.]+", r["refusal"])
                                                for r in refusals),
     }
     return {"item": item, "limit_usd": hook.LIMIT, "hook": str(HOOK),
@@ -113,7 +113,7 @@ def main(argv=None):
                 print("   " + r["refusal"].replace("\n", "\n   "))
         print(json.dumps(out["checks"]))
     c = out["checks"]
-    return 0 if c["first_refusal_is_crossing"] and c["every_refusal_prints_typed_line"] else 1
+    return 0 if c["first_refusal_is_crossing"] and c["every_refusal_asks_long"] else 1
 
 
 if __name__ == "__main__":
