@@ -81,6 +81,16 @@ spawns must inline the checklist" already exists to prevent — apply that
 rule here too: pull this section fresh from the live file every time, never
 reuse an old brief template.
 
+#### Beliefs (re-run every check)
+- [ ] Does the plan carry a `## Beliefs` table with belief, read-only check, falsifying result, real output, code
+      version and status for every belief the Builds lines rest on? A missing table, a missing column, or a belief a
+      Builds line rests on with no row is CHANGES NEEDED.
+- [ ] Re-run every check yourself, read-only, on the code version the row names (and on `origin/main` when that has
+      moved). Paste what it printed. A result that differs from the row's real output, or that matches the row's
+      falsifying result while the status says checked, is a mismatch: CHANGES NEEDED, naming the row and both outputs.
+- [ ] A check that is not read-only, or whose falsifying result was written so that no output could match it, is a HIT.
+Report one line per row on a `Beliefs re-run:` line: `<#> same|MISMATCH|could not run (<why>)`.
+
 #### Intent, Not this and tests (read the code each test runs)
 - [ ] Does the epic carry `## Intent` (the user's words plus the approved restatement) and `## Not this`? Either missing is CHANGES NEEDED.
 - [ ] For every Tests row, and every bead whose acceptance reads a test: open the code the test will actually execute (the test or replay script, its settings and override files, switch and env defaults, fallbacks) on `origin/main` and in each open worktree for the epic (`git worktree list`). Does every new part the Intent names reach the code path under test? A settings file, override, default-off switch or fallback that swaps a new part out is a HIT; cite file:line.
@@ -146,6 +156,7 @@ PLAN REVIEW RESULT: APPROVED
 Epic: <epic-id>
 Tasks reviewed: <count>
 Existing epics: <ids checked, and whether each overlaps>
+Beliefs re-run: <#> same|MISMATCH|could not run (<why>), one per row
 Questions for the user: <step-check misses, one line each, or "None">
 Notes: <any observations, or "None">
 ```
@@ -170,6 +181,7 @@ PLAN REVIEW RESULT: CHANGES NEEDED
 Epic: <epic-id>
 Tasks reviewed: <count>
 Existing epics: <ids checked, and whether each overlaps>
+Beliefs re-run: <#> same|MISMATCH|could not run (<why>), one per row
 Issues:
 1. <specific issue — which task, what's wrong, what should change>
 2. <additional issues>
