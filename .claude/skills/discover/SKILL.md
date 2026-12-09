@@ -1,6 +1,6 @@
 ---
 name: discover
-description: Lead-researcher pattern for grounding what's true. Silently forms a confidence split, verifies against real ground truth (code, logs, MCP, DBs, live APIs) with scoped sub-agents, persists to a knowledge base, and surfaces exactly one triage report at the end. Standalone, and the exploration step /plan runs.
+description: Lead-researcher pattern for grounding what's true. Silently lists every claim the answer rests on, verifies each against real ground truth (code, logs, MCP, DBs, live APIs) with scoped sub-agents, persists to a knowledge base, and surfaces exactly one triage report at the end. Standalone, and the exploration step /plan runs.
 ---
 
 # Discover
@@ -13,40 +13,36 @@ yourself once claims are identified.
 
 ## Silent by default — one report at the end
 
-Nothing below is narrated as it happens. Form the confidence split, absorb
+Nothing below is narrated as it happens. List the claims, absorb
 whatever correction the user already gave, plan the research, spawn
 verifiers, synthesize, persist to the knowledge base — all of it runs without
-progress chatter. No "here's what I'm confident/not confident about" as a
+progress chatter. No list of claims as a
 standalone message, no "spawning N agents now," no scope/boundary text
 surfaced in chat. The **only** output is the Report in Step 5, one message,
 once everything is done.
 
-**Exception:** if the request is too ambiguous to even form a confidence
-split, or resolving a claim genuinely requires an either/or only the user can
+**Exception:** if the request is too ambiguous to even list its
+claims, or resolving a claim genuinely requires an either/or only the user can
 answer (not something verification can settle), ask ONE crisp question. That
 is the only mid-flight interruption this skill makes.
 
-## Step 1 — Form the confidence split (internal only)
+## Step 1 — List the claims (internal only)
 
-Before or after a quick skim, form two lists — internally, not as chat
-output. Each item is one specific, checkable question or assertion — it
-doesn't need to name a file or location, that's what Step 3 finds. Examples:
-"X lives in file Y and does Z" / "clicking this button — which of these two
-code paths actually fires?" / "what's in the prod DB for this table, and
-does local/seed data match its shape?"
+Before or after a quick skim, list every claim the answer rests on —
+internally, not as chat output. Each item is one specific, checkable question
+or assertion; it doesn't need to name a file or location, that's what Step 3
+finds. Every claim gets checked, including the ones that feel certain: a claim
+from memory or an old grep is the kind that turns out false. There is no
+"confident" list that skips verification.
 
-- Confident: claim + one-line reason (memory, an obvious grep, direct read)
-- Not confident: guesses, conflicting signals, things unchecked
-
-If the not-confident list is empty, there's nothing to verify — just answer
-the original question directly and skip the rest of this skill. Don't
-manufacture a Report for a question that had no real uncertainty in it.
+If the answer rests on no checkable claim at all, answer directly and skip
+the rest of this skill.
 
 ## Step 2 — Absorb correction without pausing for it
 
 Use whatever context or correction the user already supplied — in this
 message or earlier in the conversation. Don't stop and present the
-confidence split for reaction. If the user wants to correct a claim, they'll
+claim list for reaction. If the user wants to correct a claim, they'll
 say so in normal chat like anything else, and that becomes input to Step 3
 the same way a pre-supplied correction would. Only the ambiguity exception
 above interrupts this flow.
@@ -65,7 +61,7 @@ name if there's no remote.
 
   ```bash
   python3 .claude/skills/discover/kb_topics.py route .claude/discover-kb/<repo-slug> \
-    "<the user's question, plus your not-confident claims in a sentence>"
+    "<the user's question, plus your claims in a sentence>"
   ```
 
   It prints up to 15 notes, best first (about two seconds, ~600 tokens).
@@ -74,7 +70,7 @@ name if there's no remote.
   fit, then run the freshness check below on each. On a held-out test the
   right note was in the first 8 lines 74% of the time (447 notes, 18 Oct), so scan the whole
   list rather than stopping at the first line. If none of the 15 titles
-  clearly fits a not-confident claim, read `INDEX.md` too before spawning
+  clearly fits a claim, read `INDEX.md` too before spawning
   verifiers: Opus reading the full index found the right note in its first
   8 picks 90% of the time on that test at 255 notes (1 Oct), and either one found it 93% of
   the time, so the fallback is worth its tokens (~9k at 255 notes, ~17k at 447). Jev ranks every note while
@@ -99,7 +95,7 @@ name if there's no remote.
   used to say "~150 lines"; the file reached 130 KB while obeying it,
   because 204 entries each carrying a full paragraph is still 204 lines.
   Lines are not the unit that costs tokens.
-- For any not-confident claim that has a matching entry: check freshness.
+- For any claim that has a matching entry: check freshness.
   Each entry records the files it depends on and the commit SHA they were
   last changed at, at verification time. Re-check with
   `git log -1 --format=%H -- <file>`. If the current value still matches
@@ -123,7 +119,7 @@ Ground truth sources, pick per claim:
 
 Read-only only — a verification call never mutates state to answer a fact.
 
-Partition the remaining not-confident claims into non-overlapping groups (by
+Partition the remaining claims into non-overlapping groups (by
 file, service, or table touched). One sub-agent per group.
 
 **Vague delegation causes duplicate work or gaps — this is a documented
@@ -155,12 +151,14 @@ None of this — the groups, the scopes, the spawns — is narrated to the user.
 
 ## Step 4 — Synthesize and persist (still silent)
 
-Collect verdicts. Update the confidence list internally.
+Collect verdicts. Update the claim list internally.
 
-If a verdict surfaces a *new* not-confident claim (verifying one thing
-revealed another unknown), you may run one more round — same partition +
-spawn + synthesize — but cap it at 2 rounds total. More than that, stop and
-carry what's still open into the Report rather than looping indefinitely.
+Then run breaker rounds: spawn fresh verifiers whose only job is to break the
+current answer (find a claim that is false, a case it misses, a newer source
+that contradicts it), same partition + spawn + synthesize. Keep running rounds
+until one changes nothing: no verdict flips and no new claim appears. There is
+no round cap; what a round cannot settle (it needs Long, or a source is
+unreachable) goes into the Report as open.
 
 **Write newly-verified claims to the knowledge base.** For each claim
 resolved this round:
@@ -268,7 +266,8 @@ knows to use these findings instead of re-exploring.
   under `.claude/discover-kb/`, never into the repo being discussed.
 - Never resolve a claim by trusting either party without a sub-agent check,
   even if the knowledge base has a stale entry for it.
-- Cap research rounds at 2 — this grounds facts, it doesn't run forever.
+- Research rounds stop when a breaker round changes nothing, never at a
+  fixed count.
 - No progress narration during Steps 1-4. The Report in Step 5 is the only
   chat output this skill produces, except the single-question exception in
   "Silent by default" above.

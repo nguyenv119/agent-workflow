@@ -32,11 +32,11 @@ Before proposing anything, understand the landscape.
 1. Read the epic/description to understand the goal.
    If the prompt names knowledge-base notes, read them before searching code; step 2's discover run covers the rest.
 2. **If `discover` already ran this session** for this epic/topic, skip
-   exploring — use its confidence list and verdicts directly, and only chase
+   exploring — use its claim list and verdicts directly, and only chase
    whatever it left open. Say so explicitly ("using discover's findings from
    above") rather than re-reading the same files.
 
-   **Otherwise, run the `discover` skill** to build and ground the confidence
+   **Otherwise, run the `discover` skill** to build and ground the claim
    list (its Steps 1-5) before proposing anything: existing patterns and
    conventions, shared types and packages, code that will be affected,
    similar existing implementations to follow as reference. Its output —
@@ -101,10 +101,11 @@ This is collaborative. Do NOT silently make decisions — discuss with the user.
    - roughly how long each takes and its cost cap.
    Their answers fill the `## How we test` table below.
 6. **Agree the win-condition** — settle the high-level success outcome with the user ("done means X is observable, unattended"). You turn it into a runnable eval in Phase 3; here, just lock the outcome.
-7. Write the agreed plan to the plan file, then use ExitPlanMode for approval. The plan file opens with these eight sections, in this order, before anything else:
+7. Write the agreed plan to the plan file, then use ExitPlanMode for approval. The plan file opens with these nine sections, in this order, before anything else:
 
    ```markdown
    ## Existing epic <id> amended (<why it overlaps>) | none overlaps (checked: <ids>)   (Phase 1 step 3)
+   ## Beliefs       | # | Belief | Check (read-only) | Falsifying result | Real output | Code version | Status |
    ## Intent        <the user's words, quoted> + <one-sentence restatement the user approved>
    ## Not this      <one line each: what the epic and its tests are not; the user's named missteps>
    ## Tests         | Test | Runs on (code and commit, command, files it executes) | New parts that must be ON | Baseline (same day, same code, same inputs, same grader) | Bar | Proof it ran (what the result prints: effective settings, switch values, a hash) |
@@ -113,6 +114,17 @@ This is collaborative. Do NOT silently make decisions — discuss with the user.
    ## Step checks   | Step (Builds line) | What it must show it did | Command(s) | Script or tool, path | What it prints | Result file |
    ## Builds        <one line each, numbered B1, B2, ...: what it changes, which files, which Tests row it serves>
    ```
+
+   **Beliefs: the plan is the truth only if each belief was checked.** List every belief the plan rests on (from
+   discover's claim list and from the design), one row each:
+   - **Check (read-only)**: a pasted command or read that could prove the belief false; it changes nothing.
+   - **Falsifying result**: what the check would print if the belief were false, written before the check runs.
+   - **Real output**: what the check actually printed, pasted, not summarised.
+   - **Code version**: the commit (or file@sha) the check ran against, so a reviewer can re-run it on the same code.
+   - **Status**: `checked`, `FALSE` (the plan says what that changes) or `UNCHECKED` (with why it cannot run yet).
+   Each Builds line names the belief rows it rests on. A belief judged too obvious to check still gets its row and
+   its check. Filing refuses a child of an epic whose description names no plan file, or whose plan has no table with
+   Belief and Status columns.
 
    Every Tests row must exercise a new part the Intent names. A test whose result would look the same with that part switched off is not a test of the intent; fix it before writing the plan.
 
@@ -146,7 +158,7 @@ After the user approves the plan:
    bd create "Epic title" -t epic -p <priority> --json
    ```
 
-   Then copy the plan's **`## Intent`** and **`## Not this`** sections onto the epic body word for word, and write the **`## Win Condition`** block (from the win-condition skill) onto the epic body. The eval itself is **not** a filed subtask — it is local loop scaffolding the coordinator authors at run time under the outer `.claude/loop-evals/<epic-id>/` (rule R2), never committed and never a PR. Do not create a "Build the eval harness" bead or make subtasks depend on one.
+   Then name the plan file's full path in the epic's description (filing children is refused without it), copy the plan's **`## Intent`** and **`## Not this`** sections onto the epic body word for word, and write the **`## Win Condition`** block (from the win-condition skill) onto the epic body. The eval itself is **not** a filed subtask — it is local loop scaffolding the coordinator authors at run time under the outer `.claude/loop-evals/<epic-id>/` (rule R2), never committed and never a PR. Do not create a "Build the eval harness" bead or make subtasks depend on one.
 
 2. Create subtasks with proper dependencies:
    ```bash
