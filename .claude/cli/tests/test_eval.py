@@ -21,16 +21,24 @@ LIB_SH = 'source "$(agent-cli eval lib --sh)"\n'
 
 
 class EvalCase(unittest.TestCase):
+    STUB = False  # eval_dir adds controls/fail-stub (a fail control that fails) when True
+
     def setUp(self):
         self.tmp = Path(os.path.realpath(tempfile.mkdtemp(prefix="agent-cli-eval-")))
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.p = make_project(self.tmp / "proj")
 
-    def eval_dir(self, body, name="win.sh", where="ev"):
-        """An eval dir holding one entry script with body; returns the dir."""
+    def eval_dir(self, body, name="win.sh", where="ev", fail_control=None):
+        """An eval dir holding one entry script with body (plus, by default, a fail control that fails, so
+        `eval run` is not BLOCKED); returns the dir."""
         d = self.tmp / where
         d.mkdir(exist_ok=True)
         (d / name).write_text(body)
+        if self.STUB if fail_control is None else fail_control:
+            c = d / "controls" / "fail-stub"
+            c.parent.mkdir(exist_ok=True)
+            c.write_text("#!/bin/sh\nexit 1\n")
+            c.chmod(0o755)
         return d
 
     def cli(self, *args, **kw):
@@ -42,6 +50,7 @@ class EvalCase(unittest.TestCase):
 
 
 class Run(EvalCase):
+    STUB = True
     def test_win_needs_exit_0_and_the_sentinel_last_and_writes_evidence(self):
         """WIN only when the script exits 0 AND its last stdout line is the sentinel; evidence records the run.
 
@@ -253,7 +262,7 @@ class Run(EvalCase):
         _, b = self.run_json(d)
         # THEN two distinct evidence files exist
         self.assertNotEqual(a["evidence"], b["evidence"])
-        self.assertEqual(len(list((d / "evidence").glob("*.json"))), 2)
+        self.assertEqual(len([f for f in (d / "evidence").glob("*.json") if "fail-stub" not in f.name]), 2)
 
     def test_missing_dir_or_entry_is_refused_with_an_example(self):
         """A typo'd dir or entry fails fast (exit 2) with a correct invocation, never a traceback."""
@@ -266,6 +275,69 @@ class Run(EvalCase):
         for r in rs:
             self.assertEqual(r.returncode, 2)
             self.assertRegex(r.stderr, r"^error: .+\n  example: agent-cli eval (run|init) ")
+
+
+class RunGate(EvalCase):
+    """`eval run` gives no WIN unless a fail control exists and fails (conspectus-icnwo.5, L3)."""
+    GOOD = LIB_SH + 'if [ -n "$BROKEN" ]; then fail broken; fi\nok good\nwin\n'
+
+    def test_no_fail_control_is_blocked_and_never_runs_the_entry(self):
+        """An eval with no fail control has not been tested: BLOCKED, exit 3, and no evidence of a run."""
+        # GIVEN a passing eval with no controls dir
+        d = self.eval_dir(self.GOOD, fail_control=False)
+        # WHEN run
+        r, out = self.run_json(d)
+        # THEN BLOCKED, exit 3, the entry never ran
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertEqual(out["verdict"], "BLOCKED")
+        self.assertIn("no fail-* control", out["reason"])
+        self.assertFalse((d / "evidence").exists())
+
+    def test_fail_control_that_wins_blocks_the_run(self):
+        """A fail control that WINs proves the eval cannot fail: BLOCKED, exit 3, entry not run for a verdict."""
+        # GIVEN a passing eval whose fail control does not break it
+        d = self.eval_dir(self.GOOD, fail_control=False)
+        (d / "controls").mkdir()
+        (d / "controls/fail-noop.env").write_text("BROKEN=\n")
+        # WHEN run
+        r, out = self.run_json(d)
+        # THEN BLOCKED, and the mismatch is named
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertEqual(out["verdict"], "BLOCKED")
+        self.assertIn('"mismatched": ["fail-noop"]', r.stdout)
+
+    def test_fail_control_that_fails_lets_the_run_win_with_bar_record(self):
+        """A failing fail control unlocks WIN; evidence names the entry sha and whether the bar moved."""
+        # GIVEN a passing eval with a fail control that breaks it, and a change log with a later plan change
+        d = self.eval_dir(self.GOOD, fail_control=False, where="ep-x")
+        (d / "controls").mkdir()
+        (d / "controls/fail-broken.env").write_text("BROKEN=1\n")
+        log = self.tmp / "changes.jsonl"
+        env = {"PLAN_CHANGES_LOG": str(log)}
+        # WHEN run once (first run: nothing to compare), then the bar moves, then run again
+        r1, a = self.run_json(d, env=env)
+        time.sleep(1.1)
+        when = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+        log.write_text(json.dumps({"time": when, "item": "ep-x.2", "field": "--acceptance"}) + "\n"
+                       + json.dumps({"time": when, "item": "other.1", "field": "--acceptance"}) + "\n")
+        r2, b = self.run_json(d, env=env)
+        # THEN both WIN; the first has no bar change, the second records only this epic's change
+        self.assertEqual((r1.returncode, r2.returncode), (0, 0), r1.stdout + r2.stdout)
+        self.assertEqual((a["verdict"], b["verdict"]), ("WIN", "WIN"))
+        sha = hashlib.sha256((d / "win.sh").read_bytes()).hexdigest()
+        self.assertEqual(a["entry_sha256"], sha)
+        self.assertFalse(a["bar_changed"])
+        ev = json.loads(Path(b["evidence"]).read_text())
+        self.assertTrue(ev["bar_changed"])
+        self.assertFalse(ev["entry_changed"])
+        self.assertEqual([x["item"] for x in ev["bar_changes"]], ["ep-x.2"])
+
+    def test_only_skips_controls(self):
+        """A partial run can never WIN, so it needs no fail control: exit 5, not BLOCKED."""
+        d = self.eval_dir(self.GOOD, fail_control=False)
+        r, out = self.run_json(d, "--only", "good")
+        self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
+        self.assertEqual(out["verdict"], "PARTIAL")
 
 
 class Controls(EvalCase):
@@ -405,7 +477,9 @@ class Init(EvalCase):
             # GIVEN a fresh scaffold
             d = self.tmp / f"new-{lang}"
             init = self.cli("eval", "init", str(d), "--lang", lang)
-            # WHEN run
+            (d / "controls/fail-stub").write_text("#!/bin/sh\nexit 1\n")
+            (d / "controls/fail-stub").chmod(0o755)
+            # WHEN run (with a fail control, so the entry itself is reached)
             r, out = self.run_json(d)
             # THEN not WIN, and the scaffold made its entry and controls README
             with self.subTest(lang=lang):
@@ -453,6 +527,7 @@ class HandVerdictRule(unittest.TestCase):
 
 class LockOption(EvalCase):
     """--lock NAME holds `agent-cli lock` NAME for the whole run, so evals sharing a resource take turns."""
+    STUB = True
 
     def setUp(self):
         super().setUp()
@@ -503,7 +578,6 @@ class LockOption(EvalCase):
     def test_controls_hold_the_lock_across_every_control(self):
         """eval controls --lock holds it for all controls: the pass control WINs only under the lock."""
         # GIVEN a pass control (runs the entry) and a fail control that forces a failure
-        (self.d / "controls").mkdir()
         (self.d / "controls/pass-held.env").write_text("X=1\n")
         (self.d / "controls/fail-free.env").write_text("AGENT_CLI_STATE=/nonexistent\n")
         # WHEN controls run with --lock gates

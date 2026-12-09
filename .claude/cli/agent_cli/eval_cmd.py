@@ -105,14 +105,16 @@ def register(sub):
     p.add_argument("--dry-run", action="store_true", help="say what would be created, write nothing")
     p.set_defaults(func=init)
 
-    p = core.subcommand(es, "run", "run an eval; exit 0 only for WIN (exit 0 AND the sentinel last), "
-                        "1 fail, no sentinel or entry could not start, 2/3 passed through, 4 cap, 5 partial (--only)",
+    p = core.subcommand(es, "run", "run the fail/pass controls, then the eval; exit 0 only for WIN (exit 0 AND the "
+                        "sentinel last), 3 BLOCKED with no fail control or a control that behaved wrongly, 1 fail, no sentinel or entry could not start, 2/3 passed through, 4 cap, 5 partial (--only)",
                         [f"agent-cli eval run {DIR}", f"agent-cli eval run {DIR} --only rows --json",
                          f"agent-cli eval run {DIR} --entry check.py --cap 20m"])
     p.description = ("Runs the entry with the eval dir as cwd and writes evidence/<UTC ts>.log (stdout, then "
                      "stderr) and .json\n{exit, last_line, verdict, duration_s, entry_sha256, git_head} "
                      "(git_head: HEAD of the repo at your cwd, or null; exit is null when the cap fired or the "
-                     "entry could not start).")
+                     "entry could not start), plus first_run, entry_changed, bar_changed and bar_changes (plan "
+                     "changes to the epic since the first run, from the plan change log). Controls run first; "
+                     "--only skips them.")
     p.add_argument("dir")
     p.add_argument("--entry", help=f"script in the dir to run (default: the first of {', '.join(ENTRIES)})")
     p.add_argument("--only", metavar="CHECK", help="export EVAL_ONLY=CHECK; the run can then never WIN (exit 5)")
@@ -270,11 +272,68 @@ def run(a):
     if a.only is not None and not a.only.strip():
         core.die(Exit.REFUSED, "--only needs a check name", f"agent-cli eval run {DIR} --only rows")
     d, entry, argv = resolve(a, example)
-    with held(a, cap + 60, example):
+    found = [] if a.only else fail_pass_controls(d)  # a partial run can never WIN, so it needs no controls
+    if not a.only and not any(name.startswith("fail-") for name, _, _ in found):
+        core.emit({"dir": str(d), "verdict": "BLOCKED", "reason": f"no fail-* control in {d / 'controls'}. "
+                   f"{NO_FAIL_CONTROL}", "example": f"printf 'INPUT=empty\\n' > {d / 'controls/fail-empty.env'}"},
+                  a.json)
+        return Exit.BLOCKED
+    first = first_run(d)
+    with held(a, (cap + 60) * (len(found) + 1), example):
+        if found:
+            rc = run_controls(a, d, entry, argv, cap, found)
+            if rc != Exit.OK:
+                core.emit({"dir": str(d), "verdict": "TIMEOUT" if rc == Exit.TIMEOUT else "BLOCKED",
+                           "reason": "a control behaved wrongly, so a WIN here would prove nothing"}, a.json)
+                return rc if rc == Exit.TIMEOUT else Exit.BLOCKED
         rec, path = execute(d, entry, argv, cap, {}, only=a.only)
+    if not a.only:
+        rec.update(bar_record(d, first, rec["entry_sha256"]))
+        path.write_text(json.dumps(rec, indent=2) + "\n")
     core.emit({"dir": str(d), "verdict": rec["verdict"], "exit": rec["exit"], "duration_s": rec["duration_s"],
+               "entry_sha256": rec["entry_sha256"], "bar_changed": rec.get("bar_changed"),
                "evidence": str(path)}, a.json)
     return EXITS[rec["verdict"]]
+
+
+def fail_pass_controls(d):
+    return [c for c in find_controls(d) if c[0].startswith(("fail-", "pass-"))]
+
+
+def first_run(d):
+    """(UTC datetime, entry_sha256) of the eval's earliest full run (no control, no --only), or None."""
+    for f in sorted((d / "evidence").glob("*.json")) if (d / "evidence").is_dir() else []:
+        try:
+            rec = json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+        if not rec.get("control") and not rec.get("only"):
+            ts = datetime.datetime.strptime(f.name[:16], "%Y%m%dT%H%M%SZ").replace(tzinfo=datetime.timezone.utc)
+            return ts, rec.get("entry_sha256")
+    return None
+
+
+def bar_record(d, first, entry_sha):
+    """Did the bar move since the first run? Plan changes to the eval's epic (dir name) or its children, read
+    from the change log plan_edit_guard writes, plus whether the entry script changed."""
+    if first is None:
+        return {"first_run": None, "bar_changed": False, "bar_changes": []}
+    since, first_sha = first
+    epic = d.resolve().name
+    log = Path(os.environ.get("PLAN_CHANGES_LOG") or os.path.expanduser("~/.claude/mods/lanes/plan_changes.jsonl"))
+    rows = []
+    for line in log.read_text().splitlines() if log.is_file() else []:
+        try:
+            row = json.loads(line)
+            when = datetime.datetime.strptime(row["time"], "%Y-%m-%dT%H:%M:%S%z")
+        except (ValueError, KeyError, TypeError):
+            continue
+        item = str(row.get("item") or "")
+        if (item == epic or item.startswith(epic + ".")) and when >= since:
+            rows.append(row)
+    return {"first_run": since.strftime("%Y%m%dT%H%M%SZ"), "first_entry_sha256": first_sha,
+            "entry_changed": first_sha != entry_sha, "bar_changed": bool(rows) or first_sha != entry_sha,
+            "bar_changes": rows}
 
 
 def find_controls(d):
@@ -308,7 +367,7 @@ def controls(a):
     example = f"agent-cli eval controls {DIR}"
     cap = core.duration(a.cap, example)
     d, entry, argv = resolve(a, example)
-    found = [c for c in find_controls(d) if c[0].startswith(("fail-", "pass-"))]
+    found = fail_pass_controls(d)
     if not any(name.startswith("fail-") for name, _, _ in found):
         core.die(Exit.BLOCKED, f"no fail-* control in {d / 'controls'}. {NO_FAIL_CONTROL} (win-condition skill)",
                  f"printf 'INPUT=empty\\n' > {d / 'controls/fail-empty-input.env'}")
