@@ -18,6 +18,7 @@ the agent asks him, then runs again with SPEND_YES='<his words>' in front of the
 ledger. An older `approve spend <item> <usd>` line in ~/.claude/approvals/spend.log (recorded by the long-only
 spend_approve.py hook) still counts when it is at least the new total.
 $RUN_CHECK_SPEND_LIMIT replaces the $50 limit; "inf" turns spend refusals off (the ledger still records every run).
+RUN_CHECK_WARN=1 turns every refusal into a warning: the run goes ahead (and is still recorded in the ledger).
 """
 import fcntl
 import json
@@ -33,6 +34,7 @@ from agent_cli import run_check as rc  # noqa: E402
 NAME = "name the item with RUN_CHECK_ITEM=<id>"
 LIMIT = float(os.environ.get("RUN_CHECK_SPEND_LIMIT") or 50)  # "inf": never refuse on spend, still ledger
 APPROVALS = "~/.claude/approvals/spend.log"
+WARN = os.environ.get("RUN_CHECK_WARN") == "1"
 
 
 def route():
@@ -85,11 +87,15 @@ def charge(item, cost, cmd):
             led = {"item": item, "total_usd": 0.0, "launches": []}
         total = round(led["total_usd"] + cost, 2)
         yes = var(cmd, "SPEND_YES")
+        msg = ""
         if total >= LIMIT and total > approved(item) and not yes:
-            return False, (f"spend limit: this run's caps (${usd(cost)}) take {item} to ${usd(total)} "
+            msg = (f"spend limit: this run's caps (${usd(cost)}) take {item} to ${usd(total)} "
                            f"(${usd(led['total_usd'])} already started; limit ${usd(LIMIT)}). Ask Long in chat whether "
                            f"{item} may spend up to ${usd(total)}; after his yes, run again with "
                            f"SPEND_YES='<his words>' in front of the command.")
+            if not WARN:
+                return False, msg
+            msg = f"WARNING (not refused): {msg}"
         led["total_usd"] = total
         launch = {"usd": cost, "total_usd": total, "command": cmd[:300]}
         if yes:
@@ -98,7 +104,7 @@ def charge(item, cost, cmd):
         with open(p + ".tmp", "w", encoding="utf-8") as f:
             json.dump(led, f, indent=1)
         os.replace(p + ".tmp", p)
-    return True, ""
+    return True, msg
 
 
 def candidates(cmd, cwd):
@@ -173,6 +179,8 @@ def main():
     if p.get("tool_name") != "Bash":
         return 0
     allow, msg = decide((p.get("tool_input") or {}).get("command") or "", p.get("cwd") or os.getcwd())
+    if WARN and not allow:
+        allow, msg = True, f"WARNING (not refused): {msg}"
     if msg and allow:  # a warning on a run that goes ahead: stdout JSON reaches the model, stderr on exit 0 does not
         print(json.dumps({"systemMessage": f"run_plan_guard: {msg}", "hookSpecificOutput": {
             "hookEventName": "PreToolUse", "additionalContext": f"run_plan_guard: {msg}"}}))

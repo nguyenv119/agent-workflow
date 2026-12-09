@@ -68,7 +68,7 @@ class RunCheck(unittest.TestCase):
         g("update-ref", "refs/remotes/origin/main", "HEAD")
         self.env = dict(os.environ, PATH=f"{self.tmp / 'bin'}:{os.environ['PATH']}", FAKE_BD_DIR=str(self.tmp),
                         OLD=OLD, HOME=str(self.tmp))
-        for k in ("RUN_CHECK_STATE", "RUN_CHECK_ITEM", "RUN_CHECK_ACCEPT", "RUN_CHECK_ROUTE", "RUN_CHECK_DIR", "BD_NEEDS", "RUN_CHECK_SPEND_LIMIT"):
+        for k in ("RUN_CHECK_STATE", "RUN_CHECK_ITEM", "RUN_CHECK_ACCEPT", "RUN_CHECK_ROUTE", "RUN_CHECK_DIR", "BD_NEEDS", "RUN_CHECK_SPEND_LIMIT", "RUN_CHECK_WARN"):
             self.env.pop(k, None)
 
     def cli(self, *cmd, extra=()):
@@ -335,6 +335,20 @@ class RunCheck(unittest.TestCase):
         self.env["RUN_CHECK_SPEND_LIMIT"] = "inf"
         self.assertEqual(self.hook(self.RUN.format(100)), (0, ""))
         self.assertEqual(self.ledger()["total_usd"], 100)
+
+    def test_warn_mode_lets_a_refused_run_start_with_a_warning(self):
+        """RUN_CHECK_WARN=1: the launch crossing $50 starts, is ledgered, and the ask-Long text comes back as a
+        warning; a run that differs from its plan also starts with a warning."""
+        self.plan(DESC, "--set --fresh --max-usd --json")
+        self.env["RUN_CHECK_WARN"] = "1"
+        self.assertEqual(self.hook(self.RUN.format(45)), (0, ""))
+        code, out = self.hook(self.RUN.format(10))
+        self.assertEqual(code, 0)
+        self.assertIn("WARNING (not refused): spend limit", out)
+        self.assertEqual(self.ledger()["total_usd"], 55)
+        code, out = self.hook("npx tsx score.ts --max-usd 1")
+        self.assertEqual(code, 0)
+        self.assertIn("WARNING (not refused): command differs", out)
 
     def test_longs_approval_lets_the_run_over_50_start(self):
         """An approval line (any case) at or over the new total lets the run start; past it, refused again."""
