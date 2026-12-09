@@ -26,6 +26,7 @@ Your review checklist is provided in your prompt. Respond to each item individua
 - Worktree path
 - Base branch (e.g., `origin/main`)
 - Summary of what the PR implements
+- The implementer's `## Red run` section (command, failing output, sha)
 
 ## Test Standards
 
@@ -43,6 +44,11 @@ git diff <base-branch>...HEAD --stat
 ```
 
 For every changed production file, find its corresponding test file. Flag production files with no tests.
+
+**Red run (blocking):** the implementer's result must carry a `## Red run` section (command, failing output, sha)
+showing the new or changed tests failed before the code change. A PR whose result has no red run, or whose red run
+shows nothing failing, is `CHANGES NEEDED`: a test never seen red may not be able to fail. For a loop eval the same
+rule is `agent-cli eval run` itself: it is BLOCKED unless a `controls/fail-*` exists and fails.
 
 ### 2. Review Each Test File
 

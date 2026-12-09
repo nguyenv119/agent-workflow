@@ -332,6 +332,7 @@ Standards files (for reference):
 WORKTREE: <worktree_path>
 BASE: origin/main
 SUMMARY: <what this bead implements>
+RED RUN: <the implementer result's ## Red run section, verbatim>
 ```
 
 **Architecture Reviewer:**

@@ -191,6 +191,11 @@ Commit: <full commit hash, or "N/A" on failure>
 ## Test coverage
 - <1 bullet per test file added/modified, what it covers>
 
+## Red run
+- Command: <the test command you ran before the code change>
+- Failing output: <the failing lines it printed>
+- Sha: <the commit the red run ran at>
+
 ## Real acceptance
 - <the exact command you ran and its actual output, pasted here as evidence (not committed); else "left for coordinator to run — needs <creds/data>">
 
@@ -219,6 +224,10 @@ Commit: 8251810a69ca7f3b7e7dcb85fabea298ae128ae7
 - src/tasks/reproject-after-reconcile.ts — new chainable task, no cron
 ## Test coverage
 - reproject-after-reconcile.test.ts — force:true regen, report_key dedupe, all-failed guard throws
+## Red run
+- Command: npx vitest run src/tasks/reproject-after-reconcile.test.ts
+- Failing output: FAIL reproject-after-reconcile.test.ts > dedupes report_key: expected 1 rebuild, got 3
+- Sha: 3f1c2a9
 ## Real acceptance
 - left for coordinator to run — needs a reconciled prod run_id
 ## Concerns
