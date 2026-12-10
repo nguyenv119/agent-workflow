@@ -348,7 +348,8 @@ class RunCheck(unittest.TestCase):
         self.assertEqual(self.ledger()["total_usd"], 55)
         code, out = self.hook("npx tsx score.ts --max-usd 1")
         self.assertEqual(code, 0)
-        self.assertIn("WARNING (not refused): command differs", out)
+        self.assertIn("WARNING (not refused): this command differs from the plan of", out)
+        self.assertNotIn("coordinator", out)
 
     def test_longs_approval_lets_the_run_over_50_start(self):
         """An approval line (any case) at or over the new total lets the run start; past it, refused again."""

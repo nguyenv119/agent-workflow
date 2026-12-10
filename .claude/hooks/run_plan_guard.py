@@ -95,7 +95,7 @@ def charge(item, cost, cmd):
                            f"SPEND_YES='<his words>' in front of the command.")
             if not WARN:
                 return False, msg
-            msg = f"WARNING (not refused): {msg}"
+            msg = f"WARNING (not refused): spend limit: this run takes {item} to ${usd(total)} (limit ${usd(LIMIT)}); it runs anyway."
         led["total_usd"] = total
         launch = {"usd": cost, "total_usd": total, "command": cmd[:300]}
         if yes:
@@ -166,6 +166,8 @@ def decide(cmd, cwd):
         return True, ""  # no line is the planned command (another subcommand, a mention) and nothing is capped
     if not results:
         return False, f"capped run matches no in-progress item's planned command; {NAME}, or {route()}"
+    if WARN:  # warn mode: one sentence, nothing to act on
+        return False, f"this command differs from the plan of {', '.join(r['item'] for r in results)}; it runs anyway."
     lines = "\n".join(f"{r['item']}:\n  " + "\n  ".join(r["differences"]) for r in results)
     return False, (f"command differs from its work item's plan:\n{lines}\nfix the command to match the plan; "
                    f"no override runs it anyway. To change the plan, {route()} (item, change, why)")
