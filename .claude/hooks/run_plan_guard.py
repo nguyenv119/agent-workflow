@@ -165,6 +165,8 @@ def decide(cmd, cwd):
     if not results and not cap:
         return True, ""  # no line is the planned command (another subcommand, a mention) and nothing is capped
     if not results:
+        if WARN:
+            return False, "this capped run matches no work item's plan; it runs anyway."
         return False, f"capped run matches no in-progress item's planned command; {NAME}, or {route()}"
     if WARN:  # warn mode: one sentence, nothing to act on
         return False, f"this command differs from the plan of {', '.join(r['item'] for r in results)}; it runs anyway."
