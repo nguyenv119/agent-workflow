@@ -122,7 +122,10 @@ This is collaborative. Do NOT silently make decisions — discuss with the user.
    - **Real output**: what the check actually printed, pasted, not summarised.
    - **Code version**: the commit (or file@sha) the check ran against, so a reviewer can re-run it on the same code.
    - **Status**: `checked`, `FALSE` (the plan says what that changes) or `UNCHECKED` (with why it cannot run yet).
-   Each Builds line names the belief rows it rests on. A belief judged too obvious to check still gets its row and
+   Each Builds line names the belief rows it rests on. Every acceptance line, Tests bar and win-condition line names
+   what makes it true: the Builds line that builds it, or a belief row whose check shows today's code already does it
+   on the path the test runs (the same kind of run, room or person). A bar with neither passes only if code nobody
+   built happens to exist; add the Builds line or the belief row before plan review. A belief judged too obvious to check still gets its row and
    its check. Filing refuses a child of an epic whose description names no plan file, or whose plan has no table with
    Belief and Status columns.
 

@@ -89,6 +89,11 @@ reuse an old brief template.
       moved). Paste what it printed. A result that differs from the row's real output, or that matches the row's
       falsifying result while the status says checked, is a mismatch: CHANGES NEEDED, naming the row and both outputs.
 - [ ] A check that is not read-only, or whose falsifying result was written so that no output could match it, is a HIT.
+- [ ] For every acceptance line, Tests bar and win-condition line: which Builds line makes it true, or which belief
+      row shows today's code already does it on the path the test runs (the same kind of run, room or person)? A bar
+      with neither is CHANGES NEEDED: it passes only if code nobody built happens to exist. Open the code the belief
+      cites; a behaviour that exists for one kind of run (say Fed profiles) is not evidence for another.
+Report each bar on a `Bars traced:` line: `<bar> -> B<n>|belief <#>|NOTHING`.
 Report one line per row on a `Beliefs re-run:` line: `<#> same|MISMATCH|could not run (<why>)`.
 
 #### Intent, Not this and tests (read the code each test runs)
@@ -157,6 +162,7 @@ Epic: <epic-id>
 Tasks reviewed: <count>
 Existing epics: <ids checked, and whether each overlaps>
 Beliefs re-run: <#> same|MISMATCH|could not run (<why>), one per row
+Bars traced: <bar> -> B<n>|belief <#>|NOTHING, one per bar
 Questions for the user: <step-check misses, one line each, or "None">
 Notes: <any observations, or "None">
 ```
@@ -182,6 +188,7 @@ Epic: <epic-id>
 Tasks reviewed: <count>
 Existing epics: <ids checked, and whether each overlaps>
 Beliefs re-run: <#> same|MISMATCH|could not run (<why>), one per row
+Bars traced: <bar> -> B<n>|belief <#>|NOTHING, one per bar
 Issues:
 1. <specific issue — which task, what's wrong, what should change>
 2. <additional issues>
