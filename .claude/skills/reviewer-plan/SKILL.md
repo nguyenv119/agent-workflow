@@ -112,6 +112,7 @@ Report one line per row on a `Beliefs re-run:` line: `<#> same|MISMATCH|could no
 #### Speed (planner Phase 2 steps 5c and 7)
 - [ ] Is there a `## Speed` table covering every layer the plan touches (machine, test database copies, live database, each outside API and model, CI slots and test lock, spend caps), each with a checked limit and the command that shows it? A missing table, layer or check is CHANGES NEEDED.
 - [ ] Does any step run one after another, or wait on a dependency it does not need, when the table allows side by side? Each is CHANGES NEEDED.
+- [ ] Does every Builds or Tests step expected to take more than 10 minutes name its measure (the number that moves, a read-only command under 20 s, the planned pace) and register it with `job-measure` when it starts? A long step with no measure, or a measure that is a self-report or liveness (process alive, log lines, the helper's own words) rather than work done, is CHANGES NEEDED.
 
 #### Step checks and the results folder (planner Phase 2 step 7) — reminders, not blockers
 These lines remind the planner that step checks matter; the user decides which ones are worth running. Report each miss under `Questions for the user:` in the report. A miss here never makes CHANGES NEEDED on its own, and a plan whose checks are present but could be tighter gets no finding at all. This holds wherever the finding comes from: a doubt about a step check raised by another checklist line, by a project rule, or by an attack in the adversarial pass still goes under `Questions for the user:`, never into Issues.

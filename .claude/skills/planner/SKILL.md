@@ -101,6 +101,7 @@ This is collaborative. Do NOT silently make decisions — discuss with the user.
    - roughly how long each takes and its cost cap.
    Their answers fill the `## How we test` table below.
 5c. **Speed — ask before the plan is agreed.** Ask: "What is the fastest way to build and test this on this machine, layer by layer?" Check each layer that could slow the build or its tests: the machine (CPU cores, memory, disk), test database copies (compute units, connections, locks; a second copy), the live database ceiling, each outside API and model (rate limits, 429/403), CI gate slots and the machine test lock, spend caps, and anything else the plan touches. The answers fill the `## Speed` table below.
+5d. **Progress measures — ask with Speed.** Ask: "For each long job, what number proves it is moving?" The answers fill the Measure column of each long Builds or Tests step (see Measures below).
 6. **Agree the win-condition** — settle the high-level success outcome with the user ("done means X is observable, unattended"). You turn it into a runnable eval in Phase 3; here, just lock the outcome.
 7. Write the agreed plan to the plan file, then use ExitPlanMode for approval. The plan file opens with these ten sections, in this order, before anything else:
 
@@ -141,6 +142,8 @@ This is collaborative. Do NOT silently make decisions — discuss with the user.
    - The locked final test set is opened only by the final score, never while fixing.
 
    **Speed: build and test as wide as the machine allows.** One `## Speed` row per layer from step 5c. Every Builds line and test runs as wide as that table allows; a step that runs one after another, or waits on another it does not need, names why.
+
+   **Measures: every long job shows real progress.** Every Builds or Tests step expected to take more than 10 minutes (a build run, paid test, load, backfill, gate run) names its measure: the number that moves (rows written by this run, documents done, questions answered, claims stored), a read-only command that prints it in under 20 s, and the planned pace per minute from the Speed table. Never "the process is alive", a log line count or the helper's own report. When the step starts, the helper registers it with the job registry (`job-measure add`, Long's setup: `~/.claude/skills/stall-check/job-measure`) and runs `job-measure done <job id>` when it ends, so the stall check sees the number move.
 
    **Step checks: every new step prints what it did.** A Tests row says whether the whole plan worked; a Step checks row says what one step actually did, so a wrong turn shows up at that step instead of being rediscovered later from a final score. Draft them as a starting point and go through them with the user; the user decides which checks are worth running. One row per Builds line that adds or changes behaviour:
    - **Command(s)**: pasted and runnable as written; several are fine when one step needs them.
