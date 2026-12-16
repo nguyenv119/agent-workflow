@@ -100,8 +100,9 @@ This is collaborative. Do NOT silently make decisions — discuss with the user.
    - how many runs at once, within the machine limit the project's rules name;
    - roughly how long each takes and its cost cap.
    Their answers fill the `## How we test` table below.
+5c. **Speed — ask before the plan is agreed.** Ask: "What is the fastest way to build and test this on this machine, layer by layer?" Check each layer that could slow the build or its tests: the machine (CPU cores, memory, disk), test database copies (compute units, connections, locks; a second copy), the live database ceiling, each outside API and model (rate limits, 429/403), CI gate slots and the machine test lock, spend caps, and anything else the plan touches. The answers fill the `## Speed` table below.
 6. **Agree the win-condition** — settle the high-level success outcome with the user ("done means X is observable, unattended"). You turn it into a runnable eval in Phase 3; here, just lock the outcome.
-7. Write the agreed plan to the plan file, then use ExitPlanMode for approval. The plan file opens with these nine sections, in this order, before anything else:
+7. Write the agreed plan to the plan file, then use ExitPlanMode for approval. The plan file opens with these ten sections, in this order, before anything else:
 
    ```markdown
    ## Existing epic <id> amended (<why it overlaps>) | none overlaps (checked: <ids>)   (Phase 1 step 3)
@@ -110,6 +111,7 @@ This is collaborative. Do NOT silently make decisions — discuss with the user.
    ## Not this      <one line each: what the epic and its tests are not; the user's named missteps>
    ## Tests         | Test | Runs on (code and commit, command, files it executes) | New parts that must be ON | Baseline (same day, same code, same inputs, same grader) | Bar | Proof it ran (what the result prints: effective settings, switch values, a hash) |
    ## How we test   | Test | What it proves | Runs alongside (which other tests) | How many at once | Rough time | Cost cap |   + one line: `Machine limit: <the project's rule, e.g. at most N runs at once>`
+   ## Speed         | Layer | Limit (checked: command that shows it, what it printed) | How wide the plan runs against it | On hitting it (back off, a second copy, split the job) |
    ## Results folder   <the project's results folder>/<plan id>/   (each bead writes <plan id>/<bead id>/)
    ## Step checks   | Step (Builds line) | What it must show it did | Command(s) | Script or tool, path | What it prints | Result file |
    ## Builds        <one line each, numbered B1, B2, ...: what it changes, which files, which Tests row it serves>
@@ -137,6 +139,8 @@ This is collaborative. Do NOT silently make decisions — discuss with the user.
    - Each input set runs as its own background job with its own output folder, so one slow set does not hold the others.
    - Every run prints the settings and the code version (commit) it used.
    - The locked final test set is opened only by the final score, never while fixing.
+
+   **Speed: build and test as wide as the machine allows.** One `## Speed` row per layer from step 5c. Every Builds line and test runs as wide as that table allows; a step that runs one after another, or waits on another it does not need, names why.
 
    **Step checks: every new step prints what it did.** A Tests row says whether the whole plan worked; a Step checks row says what one step actually did, so a wrong turn shows up at that step instead of being rediscovered later from a final score. Draft them as a starting point and go through them with the user; the user decides which checks are worth running. One row per Builds line that adds or changes behaviour:
    - **Command(s)**: pasted and runnable as written; several are fine when one step needs them.

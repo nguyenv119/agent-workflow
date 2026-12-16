@@ -109,6 +109,10 @@ Report one line per row on a `Beliefs re-run:` line: `<#> same|MISMATCH|could no
 - [ ] Do tests that do not depend on each other start together? Independent tests run one after another with no stated reason is a HIT; so is a "how many at once" above the machine limit.
 - [ ] Does the plan follow the defaults (test right away once built, one background job and output folder per input set, each run prints its settings and commit, the locked final set opened only by the final score), or say why a row does not?
 
+#### Speed (planner Phase 2 steps 5c and 7)
+- [ ] Is there a `## Speed` table covering every layer the plan touches (machine, test database copies, live database, each outside API and model, CI slots and test lock, spend caps), each with a checked limit and the command that shows it? A missing table, layer or check is CHANGES NEEDED.
+- [ ] Does any step run one after another, or wait on a dependency it does not need, when the table allows side by side? Each is CHANGES NEEDED.
+
 #### Step checks and the results folder (planner Phase 2 step 7) — reminders, not blockers
 These lines remind the planner that step checks matter; the user decides which ones are worth running. Report each miss under `Questions for the user:` in the report. A miss here never makes CHANGES NEEDED on its own, and a plan whose checks are present but could be tighter gets no finding at all. This holds wherever the finding comes from: a doubt about a step check raised by another checklist line, by a project rule, or by an attack in the adversarial pass still goes under `Questions for the user:`, never into Issues.
 - [ ] Does the plan name its `## Results folder`, and does every Builds line that adds or changes behaviour have a `## Step checks` row with a pasted command, the script or tool's path, and a Before line showing the step is not done yet (or why it cannot run yet)? A missing row, a command that cannot run as written, a row with no tool path, or no Before line is a HIT.
