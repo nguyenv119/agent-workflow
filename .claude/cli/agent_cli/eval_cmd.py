@@ -8,6 +8,7 @@ import datetime
 import hashlib
 import json
 import os
+import re
 import shutil
 import signal
 import sys
@@ -300,17 +301,25 @@ def fail_pass_controls(d):
     return [c for c in find_controls(d) if c[0].startswith(("fail-", "pass-"))]
 
 
-def first_run(d):
-    """(UTC datetime, entry_sha256) of the eval's earliest full run (no control, no --only), or None."""
-    for f in sorted((d / "evidence").glob("*.json")) if (d / "evidence").is_dir() else []:
+def full_runs(d):
+    """[(UTC datetime, record)] of the eval's stored full runs (no control, no --only), oldest first; a file that
+    is not a readable run record is skipped."""
+    runs = []
+    for f in (d / "evidence").glob("*.json"):
+        name = re.fullmatch(r"(\d{8}T\d{6}Z)(?:-(\d+))?\.json", f.name)  # evidence_paths' names
         try:
+            ts = datetime.datetime.strptime(name[1], "%Y%m%dT%H%M%SZ").replace(tzinfo=datetime.timezone.utc)
             rec = json.loads(f.read_text())
-        except (OSError, ValueError):
+        except (TypeError, OSError, ValueError, RecursionError):  # TypeError: another name, so no match
             continue
-        if not rec.get("control") and not rec.get("only"):
-            ts = datetime.datetime.strptime(f.name[:16], "%Y%m%dT%H%M%SZ").replace(tzinfo=datetime.timezone.utc)
-            return ts, rec.get("entry_sha256")
-    return None
+        if isinstance(rec, dict) and not rec.get("control") and not rec.get("only"):
+            runs.append((ts, int(name[2] or 1), rec))
+    return [(ts, rec) for ts, _, rec in sorted(runs, key=lambda r: r[:2])]
+
+
+def first_run(d):
+    """(UTC datetime, entry_sha256) of the eval's earliest full run, or None."""
+    return next(((ts, rec.get("entry_sha256")) for ts, rec in full_runs(d)), None)
 
 
 def bar_record(d, first, entry_sha):

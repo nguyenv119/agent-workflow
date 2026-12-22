@@ -14,7 +14,7 @@ from pathlib import Path
 from helpers import CLAUDE, GIT, agent_cli, make_project, run
 
 sys.path.insert(0, str(CLAUDE / "cli"))
-from agent_cli import hook_rules  # noqa: E402
+from agent_cli import eval_cmd, hook_rules  # noqa: E402
 
 SENTINEL = "<promise>WIN</promise>"
 LIB_SH = 'source "$(agent-cli eval lib --sh)"\n'
@@ -275,6 +275,27 @@ class Run(EvalCase):
         for r in rs:
             self.assertEqual(r.returncode, 2)
             self.assertRegex(r.stderr, r"^error: .+\n  example: agent-cli eval (run|init) ")
+
+    def test_stored_runs_are_read_in_time_order_skipping_bad_files(self):
+        """Runs in one second are numbered -2, -3...; read out of order, a WIN would end the wrong row. One bad
+        file in evidence must not stop a check from running."""
+        # GIVEN eleven runs in one second, a later one, controls, partial runs and files that are no run
+        ev = self.eval_dir("exit 1\n") / "evidence"
+        ev.mkdir()
+        stem = "20260101T000000Z"
+        for i in range(1, 12):
+            (ev / f"{stem}{'' if i == 1 else f'-{i}'}.json").write_text(json.dumps({"entry_sha256": str(i)}))
+        (ev / "20260101T000001Z.json").write_text('{"entry_sha256": "12"}')
+        for name, text in (("20250101T000000Z", '{"control": "fail-x"}'), ("20250101T000001Z", '{"only": "x"}'),
+                           ("20250101T000002Z", "[1]"), ("20250101T000003Z", "{"), ("notes", "{}"),
+                           ("20259901T000000Z", "{}"), ("20250101T000004Z", "[" * 200000)):
+            (ev / f"{name}.json").write_text(text)
+        (ev / "20250101T000005Z.json").mkdir()
+        # WHEN read
+        runs = eval_cmd.full_runs(ev.parent)
+        # THEN the twelve full runs, oldest first, and first_run is the first of them
+        self.assertEqual([rec["entry_sha256"] for _, rec in runs], [str(i) for i in range(1, 13)])
+        self.assertEqual(eval_cmd.first_run(ev.parent), (runs[0][0], "1"))
 
 
 class RunGate(EvalCase):
