@@ -60,6 +60,7 @@ class EvalCase(unittest.TestCase):
         for tool in ("bash", "cat", "git", "sleep"):
             (b / tool).symlink_to(shutil.which(tool))
         if bd is not None:
+            # REVIEW: mocking core dependency (bd): the real one needs its own database and holds no app-42
             (b / "bd").write_text("#!/bin/sh\n" + bd)
             (b / "bd").chmod(0o755)
         return {"PATH": str(b)}
