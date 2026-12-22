@@ -32,7 +32,7 @@ class EvalCase(unittest.TestCase):
         """An eval dir holding one entry script with body (plus, by default, a fail control that fails, so
         `eval run` is not BLOCKED); returns the dir."""
         d = self.tmp / where
-        d.mkdir(exist_ok=True)
+        d.mkdir(parents=True, exist_ok=True)
         (d / name).write_text(body)
         if self.STUB if fail_control is None else fail_control:
             c = d / "controls" / "fail-stub"
@@ -47,6 +47,28 @@ class EvalCase(unittest.TestCase):
     def run_json(self, d, *extra, **kw):
         r = self.cli("eval", "run", str(d), "--json", *extra, **kw)
         return r, json.loads(r.stdout.splitlines()[-1])
+
+    def seed(self, d, *verdicts):
+        """Store one full run per verdict in d's evidence, a second apart, all before any real run."""
+        (d / "evidence").mkdir(exist_ok=True)
+        for i, v in enumerate(verdicts):
+            (d / f"evidence/20260101T0000{i:02}Z.json").write_text(json.dumps({"verdict": v, "entry_sha256": "0"}))
+
+    def path_env(self, bd=None):
+        """An env whose PATH holds only what these evals need, plus a stub bd with this shell body when given."""
+        b = Path(tempfile.mkdtemp(dir=self.tmp))
+        for tool in ("bash", "cat", "git", "sleep"):
+            (b / tool).symlink_to(shutil.which(tool))
+        if bd is not None:
+            (b / "bd").write_text("#!/bin/sh\n" + bd)
+            (b / "bd").chmod(0o755)
+        return {"PATH": str(b)}
+
+    def bd_answer(self, epic, **fields):
+        """Stub bd body that prints one item, as `bd show <id> --json` does, only when asked for epic."""
+        f = Path(tempfile.mkdtemp(dir=self.tmp)) / "item.json"
+        f.write_text(json.dumps([{"id": epic, **fields}]))
+        return f'[ "$*" = "show {epic} --json" ] && cat {f}\n'
 
 
 class Run(EvalCase):
@@ -275,6 +297,104 @@ class Run(EvalCase):
         for r in rs:
             self.assertEqual(r.returncode, 2)
             self.assertRegex(r.stderr, r"^error: .+\n  example: agent-cli eval (run|init) ")
+
+    FIRST = "This check has missed {} times in a row since its first run.\n"
+    LAST = "Go back to the agreed goal and method. Remove what you added before adding anything new.\n"
+
+    def test_third_miss_in_a_row_ends_with_the_reminder(self):
+        """The first run never counts, so the reminder starts at the third miss, and it is the last thing
+        printed: callers read only the last lines. With no bd to read the epic, only its fixed lines print."""
+        # GIVEN a failing eval and no bd on the path
+        d, env = self.eval_dir("exit 1\n"), self.path_env()
+        # WHEN run three times
+        outs = [self.cli("eval", "run", str(d), env=env) for _ in range(3)]
+        # THEN only the third run ends with the message, right after the evidence line
+        self.assertEqual([r.returncode for r in outs], [1, 1, 1], outs[-1].stderr)
+        self.assertEqual(["Go back" in r.stdout for r in outs], [False, False, True])
+        self.assertRegex(outs[2].stdout, r"\nevidence: [^\n]+\n" + self.FIRST.format(2) + self.LAST + r"\Z")
+
+    def test_a_win_ends_the_row_and_a_blocked_run_does_not(self):
+        """A WIN proves the method worked, so counting restarts; a BLOCKED run says nothing either way."""
+        for stored, want in ((("FAIL", "FAIL", "WIN"), None), (("FAIL", "BLOCKED", "FAIL"), 2),
+                             (("FAIL", "TIMEOUT", "REFUSED", "NO_SENTINEL", "ERROR"), 3)):
+            # GIVEN a failing eval with those stored runs
+            d = self.eval_dir("exit 1\n", where="-".join(stored))
+            self.seed(d, *stored)
+            # WHEN it misses again
+            r = self.cli("eval", "run", str(d), env=self.path_env())
+            # THEN the message counts only misses since the last WIN, or is absent
+            with self.subTest(stored=stored):
+                if want:
+                    self.assertTrue(r.stdout.endswith(self.FIRST.format(want) + self.LAST), r.stdout)
+                else:
+                    self.assertNotIn("Go back", r.stdout)
+
+    def test_exit_code_and_verdict_are_the_same_with_and_without_the_reminder(self):
+        """The reminder only informs: loops stop on the exit code and verdict, so neither may move. It speaks on
+        a full run that missed, never on a pass, an outside block or a partial (--only) run."""
+        win = f"echo '{SENTINEL}'\n"
+        cases = [("WIN", win, (), False), ("NO_SENTINEL", "echo done\n", (), True), ("FAIL", "exit 1\n", (), True),
+                 ("ERROR", "no shebang\n", ("--entry", "check"), False), ("REFUSED", "exit 2\n", (), False),
+                 ("BLOCKED", "exit 3\n", (), False), ("TIMEOUT", "sleep 47.61\n", ("--cap", "1s"), True),
+                 ("PARTIAL", win, ("--only", "x"), False), ("FAIL", "exit 1\n", ("--only", "x"), False)]
+        self.assertEqual({c[0] for c in cases}, set(eval_cmd.EXITS))
+        for i, (verdict, body, args, due) in enumerate(cases):
+            for stored in ((), ("FAIL", "FAIL", "FAIL")):
+                # GIVEN an eval ending in that verdict, with no stored run or with a row of misses
+                d = self.eval_dir(body, name="check" if verdict == "ERROR" else "win.sh", where=f"v{i}{len(stored)}")
+                if verdict == "ERROR":
+                    (d / "check").chmod(0o755)
+                self.seed(d, *stored)
+                # WHEN run
+                r, out = self.run_json(d, *args, env=self.path_env())
+                # THEN the verdict and exit code are its own, and the last line holds the reminder only when due
+                with self.subTest(verdict=verdict, args=args, stored=stored):
+                    self.assertEqual((out["verdict"], r.returncode), (verdict, eval_cmd.EXITS[verdict]), r.stderr)
+                    self.assertEqual("reminder" in out, bool(due and stored))
+                    if due and stored:
+                        self.assertTrue(out["reminder"].endswith(self.LAST.strip()), out)
+
+    def test_reminder_shows_the_goal_and_newest_method_from_a_subfolder(self):
+        """Checks are often started one folder above the one that holds the work items, so the project's
+        subfolders are tried too. The newest Method line is the agreed one; an older one would mislead."""
+        # GIVEN a check of app-42 whose epic only the project's app/ folder can read
+        d = self.eval_dir("exit 1\n", where="proj/.claude/loop-evals/app-42")
+        self.seed(d, "FAIL", "FAIL")
+        (self.p / "app/.beads").mkdir(parents=True)
+        bd = self.bd_answer("app-42", notes="Method: read each  row once\nlater note", description=(
+            "Goal: not this one\n## Intent\nimport the file\nwith no row lost\n\n## Not this\nx\nMethod: old"))
+        # WHEN it misses again, started from the project folder
+        r = self.cli("eval", "run", str(d), env=self.path_env('[ "${PWD##*/}" = app ] || exit 1\n' + bd))
+        # THEN goal and newest method stand between the fixed lines
+        self.assertTrue(r.stdout.endswith(
+            self.FIRST.format(2) + "Epic goal (app-42): import the file with no row lost\n"
+            "Method: read each row once\n" + self.LAST), r.stdout + r.stderr)
+
+    def test_item_check_shows_its_epics_goal_cut_to_300_bytes(self):
+        """A check under <epic>/items/ belongs to that epic. A long value is cut by bytes, whole characters
+        only, so the reminder stays short and printable."""
+        # GIVEN an item's check, and an epic with a long two-byte Goal line, no Intent and no Method
+        d = self.eval_dir("exit 1\n", where="app-42/items/app-42.1")
+        self.seed(d, "FAIL", "FAIL")
+        bd = self.bd_answer("app-42", description="Goal (agreed): x" + "\u00e9" * 400, notes=None)
+        # WHEN it misses again
+        _, out = self.run_json(d, env=self.path_env(bd))
+        # THEN the epic's goal is there, at most 300 bytes with its ` ...`, and no Method line
+        self.assertEqual(out["reminder"].splitlines()[1:-1], ["Epic goal (app-42): x" + "\u00e9" * 147 + " ..."])
+
+    def test_an_answer_that_is_not_this_epic_leaves_the_goal_out(self):
+        """bd also answers a part of an id with some other item; showing that item's goal would send the
+        session the wrong way. Broken output must not break the run either."""
+        d = self.eval_dir("exit 1\n", where="ev")
+        self.seed(d, "FAIL", "FAIL")
+        for bd in ("""echo '[{"id": "app-ev07", "description": "Goal: another"}]'\n""", "echo '[1]'\n",
+                   "echo '[]'\n", "echo 'not json'\n", """echo '[{"id": "ev", "description": 5}]'\n"""):
+            # WHEN it misses again while bd prints that
+            r = self.cli("eval", "run", str(d), env=self.path_env(bd))
+            # THEN the fixed lines alone, exit 1
+            with self.subTest(bd=bd):
+                self.assertEqual(r.returncode, 1, r.stderr)
+                self.assertRegex(r.stdout, r"times in a row since its first run\.\n" + self.LAST + r"\Z")
 
     def test_stored_runs_are_read_in_time_order_skipping_bad_files(self):
         """Runs in one second are numbered -2, -3...; read out of order, a WIN would end the wrong row. One bad

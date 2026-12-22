@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import signal
+import subprocess
 import sys
 import tempfile
 import time
@@ -28,6 +29,7 @@ ENTRIES = ("win.sh", "win.py")
 VERDICTS = {2: "REFUSED", 3: "BLOCKED", 5: "PARTIAL"}
 EXITS = {"WIN": Exit.OK, "NO_SENTINEL": Exit.FAIL, "FAIL": Exit.FAIL, "ERROR": Exit.FAIL, "REFUSED": Exit.REFUSED,
          "BLOCKED": Exit.BLOCKED, "TIMEOUT": Exit.TIMEOUT, "PARTIAL": Exit.PARTIAL}
+MISSES = ("FAIL", "NO_SENTINEL", "TIMEOUT")  # the verdicts the goal reminder counts
 NO_FAIL_CONTROL = "An eval with no fail control has not been tested."
 TAIL = 65536  # bytes of stdout read back to find the last line
 
@@ -115,7 +117,8 @@ def register(sub):
                      "(git_head: HEAD of the repo at your cwd, or null; exit is null when the cap fired or the "
                      "entry could not start), plus first_run, entry_changed, bar_changed and bar_changes (plan "
                      "changes to the epic since the first run, from the plan change log). Controls run first; "
-                     "--only skips them.")
+                     "--only skips them.\nFrom the second miss in a row after the first run, the epic's goal and "
+                     "method print last (--json: field reminder).")
     p.add_argument("dir")
     p.add_argument("--entry", help=f"script in the dir to run (default: the first of {', '.join(ENTRIES)})")
     p.add_argument("--only", metavar="CHECK", help="export EVAL_ONLY=CHECK; the run can then never WIN (exit 5)")
@@ -288,12 +291,17 @@ def run(a):
                            "reason": "a control behaved wrongly, so a WIN here would prove nothing"}, a.json)
                 return rc if rc == Exit.TIMEOUT else Exit.BLOCKED
         rec, path = execute(d, entry, argv, cap, {}, only=a.only)
+    text = None
     if not a.only:
         rec.update(bar_record(d, first, rec["entry_sha256"]))
         path.write_text(json.dumps(rec, indent=2) + "\n")
+        text = reminder(d) if rec["verdict"] in MISSES else None
     core.emit({"dir": str(d), "verdict": rec["verdict"], "exit": rec["exit"], "duration_s": rec["duration_s"],
                "entry_sha256": rec["entry_sha256"], "bar_changed": rec.get("bar_changed"),
-               "evidence": str(path)}, a.json)
+               "evidence": str(path), **({"reminder": text} if text and a.json else {})}, a.json)
+    if text and not a.json:
+        with contextlib.suppress(UnicodeError):  # a stdout that cannot show the epic's words
+            print(text)
     return EXITS[rec["verdict"]]
 
 
@@ -320,6 +328,62 @@ def full_runs(d):
 def first_run(d):
     """(UTC datetime, entry_sha256) of the eval's earliest full run, or None."""
     return next(((ts, rec.get("entry_sha256")) for ts, rec in full_runs(d)), None)
+
+
+def misses_in_a_row(runs):
+    """Misses since the last WIN in full_runs' list, the first run left out; other verdicts neither count nor stop."""
+    n = 0
+    for _, rec in reversed(runs[1:]):
+        if rec.get("verdict") == "WIN":
+            break
+        n += rec.get("verdict") in MISSES
+    return n
+
+
+def reminder(d):
+    """The epic's goal and method to print after a second miss in a row, or None. It never raises: the run's
+    result must not depend on it."""
+    try:
+        m = misses_in_a_row(full_runs(d))
+        if m < 2:
+            return None
+        home = d.resolve()
+        epic = home.parents[1].name if home.parent.name == "items" else home.name
+        description, notes = epic_text(home, epic)
+        intent = re.search(r"^## Intent\b[^\n]*(.*?)(?=^## |\Z)", description, re.M | re.S)
+        goal = cut(intent[1]) if intent else ""
+        if not goal:
+            line = re.search(r"^Goal[^:\n]*:(.*)", description, re.M)
+            goal = cut(line[1]) if line else ""
+        methods = re.findall(r"^Method:(.*\S.*)", f"{description}\n{notes}", re.M)
+        return "\n".join([f"This check has missed {m} times in a row since its first run.",
+                          *([f"Epic goal ({epic}): {goal}"] if goal else []),
+                          *([f"Method: {cut(methods[-1])}"] if methods else []),
+                          "Go back to the agreed goal and method. Remove what you added before adding anything new."])
+    except Exception:
+        return None
+
+
+def epic_text(home, epic):
+    """(description, notes) of the epic from the first folder whose bd knows it, else two empty strings: the
+    current one, then the project's subfolders, since checks are often started one folder too high."""
+    project = next((p.parent for p in home.parents if p.name == ".claude"), None)
+    for cwd in [Path("."), *(sorted(b.parent for b in project.glob("*/.beads")) if project else [])]:
+        try:
+            r = subprocess.run(["bd", "show", epic, "--json"], cwd=cwd, env=core.child_env(), timeout=10,
+                               stdin=subprocess.DEVNULL, capture_output=True)
+            item = json.loads(r.stdout)[0]
+            if item["id"] == epic:  # bd also answers part of an id, with some other item
+                return str(item.get("description") or ""), str(item.get("notes") or "")
+        except Exception:  # no bd, no answer, or not an item: try the next folder
+            continue
+    return "", ""
+
+
+def cut(text, limit=300):
+    """text on one line, at most limit bytes of UTF-8 including the ` ...` that marks a cut."""
+    raw = " ".join(text.split()).encode(errors="replace")
+    return (raw if len(raw) <= limit else raw[:limit - 4] + b" ...").decode(errors="ignore")
 
 
 def bar_record(d, first, entry_sha):
