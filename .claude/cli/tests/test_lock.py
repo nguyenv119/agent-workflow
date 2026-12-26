@@ -37,8 +37,9 @@ class Lock(unittest.TestCase):
         proc.wait()
         return proc.pid
 
-    # Tests never see the laptop's real tsc processes: the pattern points at a path only fake_tsc plants.
-    TSC = "agent-cli-test-planted/bin/tsc"
+    # Tests never see the laptop's real tsc processes: the pattern points at a path only fake_tsc plants. The pid keeps
+    # another run of this file on the same machine out of the count.
+    TSC = f"agent-cli-test-planted-{os.getpid()}/bin/tsc"
 
     def lock(self, *args, env=None):
         return agent_cli(self.p, "lock", *args, env={"AGENT_CLI_STATE": str(self.state),
