@@ -176,7 +176,8 @@ class Lock(unittest.TestCase):
         # WHEN one is asked about
         r = self.lock("status", "gates", "--json")
         # THEN it says not-held
-        self.assertEqual((r.returncode, json.loads(r.stdout)), (0, {"name": "gates", "status": "not-held"}))
+        self.assertEqual((r.returncode, json.loads(r.stdout)), (0, {"name": "gates", "status": "not-held",
+                                                                     "tsc_pids": []}))
 
     def test_pid_is_required(self):
         """Without --pid the owner would be the one-shot calling shell, reaped on the next acquire: refuse (2)."""
@@ -317,6 +318,105 @@ class Lock(unittest.TestCase):
         r = self.lock("acquire", "gates", "--pid", str(self.live()))
         # THEN it is not counted as a type checker
         self.assertEqual(r.returncode, 0, r.stderr)
+
+    # Recorded process lists (pid, parent pid, command). TypeScript 7's bin/tsc is a node starter that becomes the
+    # native program in the same pid (Node >= 22.15), or runs it as a child (older Node).
+    V6 = "node /repo/node_modules/typescript/bin/tsc --noEmit"
+    V7 = "node /repo/node_modules/typescript-7/bin/tsc --noEmit"
+    V7_SHIM = "node /repo/node_modules/.bin/../.pnpm/typescript@7.1.2/node_modules/typescript/bin/tsc --noEmit"
+    NATIVE = ("/repo/node_modules/.pnpm/@typescript+typescript-linux-x64@7.1.2/node_modules/@typescript/"
+              "typescript-linux-x64/lib/tsc --noEmit")
+
+    def planted(self, *procs, pattern=None):
+        """Env in which ps lists exactly procs. REVIEW: mocking core dependency: the machine's real process list
+        cannot be planted; the ps in this env answers with a recorded one, everything else is the real CLI."""
+        ps = self.tmp / "bin/ps"
+        ps.parent.mkdir(exist_ok=True)
+        (self.tmp / "ps.txt").write_text("".join(f"{pid:>7} {ppid:>7} {cmd}\n" for pid, ppid, cmd in procs))
+        ps.write_text(f'#!/bin/sh\ncase "$*" in *" -p "*) echo sleep 60;; *) cat "{self.tmp}/ps.txt";; esac\n')
+        ps.chmod(0o755)
+        return {"PATH": f"{ps.parent}{os.pathsep}{os.environ['PATH']}", "AGENT_CLI_TSC_PATTERN": pattern}
+
+    def test_each_type_checker_is_counted_once_whatever_its_version(self):
+        """
+        status names one pid per running type checker, the one that holds the memory. A checker not seen lets
+        another start on a full machine; one seen twice keeps a free slot shut.
+        """
+        for what, procs, want in [
+            ("v6", [(10, 1, self.V6)], [10]),
+            ("v6 under a wrapper: two, as always", [(10, 1, f"timeout 600 {self.V6}"), (11, 10, self.V6)], [10, 11]),
+            ("v7, starter became the native program", [(10, 1, "bash gate.sh"), (11, 10, self.NATIVE)], [11]),
+            ("v7, starter with a native child", [(10, 1, self.V7), (11, 10, self.NATIVE)], [11]),
+            ("v7 through a shim, native child", [(10, 1, self.V7_SHIM), (11, 10, self.NATIVE)], [11]),
+            ("v7 under a wrapper", [(10, 1, f"timeout 600 {self.V7}"), (11, 10, self.NATIVE)], [11]),
+            ("v7, wrapper, starter and child",
+             [(10, 1, f"timeout 600 {self.V7}"), (11, 10, self.V7), (12, 11, self.NATIVE)], [12]),
+            ("v7, starter alone", [(10, 1, self.V7)], [10]),
+            ("two v7", [(10, 1, self.V7), (11, 10, self.NATIVE), (20, 1, self.NATIVE)], [11, 20]),
+            ("v6 and v7", [(10, 1, self.V6), (20, 1, self.V7), (21, 20, self.NATIVE)], [10, 21]),
+            ("macOS build", [(10, 1, self.NATIVE.replace("linux-x64", "darwin-arm64"))], [10]),
+            ("editors, language servers, the shim's shell, another tsc",
+             [(10, 1, "node /repo/node_modules/typescript/lib/tsserver.js"),
+              (11, 1, "vim /repo/node_modules/typescript/lib/tsc.js"), (12, 1, f"vim {self.NATIVE.split()[0]}"),
+              (13, 1, self.NATIVE.replace("--noEmit", "--lsp --stdio")),
+              (14, 1, self.V7.replace("--noEmit", "--lsp --stdio")),
+              (15, 1, "/bin/sh /repo/node_modules/.bin/tsc --noEmit"), (16, 1, "/usr/bin/tsc --noEmit")], []),
+        ]:
+            with self.subTest(what):
+                # GIVEN a machine running exactly these processes
+                env = self.planted(*procs)
+                # WHEN status is read
+                r = self.lock("status", "gates", "--json", env=env)
+                # THEN each checker is there once
+                self.assertEqual(json.loads(r.stdout).get("tsc_pids"), want, r.stderr)
+
+    def test_a_pattern_from_env_matches_that_suffix_only(self):
+        """AGENT_CLI_TSC_PATTERN turns the native match off: with it a test never sees the machine's own checkers.
+        It is also the control: the old pattern misses the native program."""
+        # GIVEN a running v7 checker, and the pattern used before v7
+        env = self.planted((10, 1, self.NATIVE), pattern="typescript/bin/tsc")
+        # WHEN status is read
+        r = self.lock("status", "gates", "--json", env=env)
+        # THEN none is counted
+        self.assertEqual(json.loads(r.stdout).get("tsc_pids"), [], r.stderr)
+
+    def test_native_type_checkers_fill_the_slots(self):
+        """Two v7 checkers whose holders died fill a 2-slot gates lock: a third would overload the machine."""
+        # GIVEN two v7 checkers and no lock held
+        env = self.planted((10, 1, self.V7), (11, 10, self.NATIVE), (20, 1, self.NATIVE))
+        # WHEN a pid acquires one of two slots, then one of three
+        full = self.lock("acquire", "gates", "--slots", "2", "--pid", str(self.live()), env=env)
+        room = self.lock("acquire", "gates", "--slots", "3", "--pid", str(self.live()), env=env)
+        # THEN the first is refused naming both native pids, the second gets in
+        self.assertEqual(full.returncode, 3, full.stdout)
+        self.assertIn("held by tsc pid 11 still running; tsc pid 20 still running\n", full.stderr)
+        self.assertEqual(room.returncode, 0, room.stderr)
+
+    def test_status_text_ends_with_the_running_type_checkers(self):
+        """The bare status and `status gates` say how many type checkers run; `status other` does not."""
+        # GIVEN one v7 checker, a gates slot and another lock held
+        env = self.planted((123, 1, self.NATIVE))
+        for name in ("gates", "other"):
+            self.assertEqual(self.lock("acquire", name, "--slots", "2", "--pid", str(self.live()), env=env).returncode, 0)
+        # WHEN status is read bare, for gates and for the other lock
+        bare, gates, other = (self.lock("status", *a, env=env).stdout.splitlines() for a in ((), ("gates",), ("other",)))
+        # THEN the count comes last, and only where gates is meant
+        line = "gates  type checkers running: 1 (pid 123)"
+        self.assertEqual([r.split("  ")[0] for r in bare], ["gates.1", "other.1", "gates"])
+        self.assertEqual((bare[-1], gates[-1], len(gates), len(other)), (line, line, 2, 1))
+
+    def test_status_json_has_tsc_pids_on_gates_rows_only(self):
+        """Every gates row carries tsc_pids, an empty list too, so a script need not guess; other locks never do."""
+        # GIVEN a gates slot and another lock held, no checker running
+        env = self.planted()
+        for name in ("gates", "other"):
+            self.lock("acquire", name, "--slots", "2", "--pid", str(self.live()), env=env)
+        # WHEN status is read, and a free other lock is asked about
+        rows = [json.loads(x) for x in self.lock("status", "--json", env=env).stdout.splitlines()]
+        free = self.lock("status", "free", "--json", env=env)
+        # THEN only the gates row has the list
+        self.assertEqual([(r["name"], r.get("tsc_pids")) for r in rows], [("gates.1", []), ("other.1", None)])
+        self.assertEqual(json.loads(free.stdout), {"name": "free", "status": "not-held"})
 
     # Burst slots (gates.b1..gates.bB): tests never read the real box; the load and memory readings are planted
     # through env, the way TSC is. LOW is a quiet machine, so only the reading a test changes can refuse.
