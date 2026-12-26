@@ -673,7 +673,8 @@ class LockOption(EvalCase):
 
     def setUp(self):
         super().setUp()
-        self.env = {"AGENT_CLI_STATE": str(self.tmp / "state")}
+        # a type checker running on this machine must not hold these tests' gates lock
+        self.env = {"AGENT_CLI_STATE": str(self.tmp / "state"), "AGENT_CLI_TSC_PATTERN": "agent-cli-test-none/bin/tsc"}
         # the entry WINs only while the lock dir exists, i.e. while the run holds the lock
         self.d = self.eval_dir(LIB_SH + 'if [ -d "$AGENT_CLI_STATE/locks/gates" ]; then ok held; '
                                         'else fail "lock not held"; fi\nwin\n')

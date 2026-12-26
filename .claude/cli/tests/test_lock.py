@@ -320,8 +320,9 @@ class Lock(unittest.TestCase):
         # THEN it is not counted as a type checker
         self.assertEqual(r.returncode, 0, r.stderr)
 
-    # Recorded process lists (pid, parent pid, command). TypeScript 7's bin/tsc is a node starter that becomes the
-    # native program in the same pid (Node >= 22.15), or runs it as a child (older Node).
+    # Process lists (pid, parent pid, command). TypeScript 7's bin/tsc is a node starter that becomes the native
+    # program in the same pid (Node >= 22.15; command lines as recorded), or runs it as a child (older Node; made up
+    # from its source).
     V6 = "node /repo/node_modules/typescript/bin/tsc --noEmit"
     V7 = "node /repo/node_modules/typescript-7/bin/tsc --noEmit"
     V7_SHIM = "node /repo/node_modules/.bin/../.pnpm/typescript@7.1.2/node_modules/typescript/bin/tsc --noEmit"
@@ -418,6 +419,18 @@ class Lock(unittest.TestCase):
         # THEN only the gates row has the list
         self.assertEqual([(r["name"], r.get("tsc_pids")) for r in rows], [("gates.1", []), ("other.1", None)])
         self.assertEqual(json.loads(free.stdout), {"name": "free", "status": "not-held"})
+
+    def test_bare_status_json_shows_checkers_no_gates_slot_stands_for(self):
+        """A checker left by a dead holder shows in the bare --json too, as in the text; otherwise a script reads an
+        empty answer on a full machine. A ps line without a command is skipped."""
+        # GIVEN one v7 checker, a stray short ps line, and only another lock held
+        env = self.planted((123, 1, self.NATIVE), (124, 1, ""))
+        self.lock("acquire", "other", "--pid", str(self.live()), env=env)
+        # WHEN the bare status is read as JSON
+        rows = [json.loads(x) for x in self.lock("status", "--json", env=env).stdout.splitlines()]
+        # THEN a gates object carries the pid
+        self.assertEqual(rows[0]["name"], "other")
+        self.assertEqual(rows[1:], [{"name": "gates", "status": "not-held", "tsc_pids": [123]}])
 
     # Burst slots (gates.b1..gates.bB): tests never read the real box; the load and memory readings are planted
     # through env, the way TSC is. LOW is a quiet machine, so only the reading a test changes can refuse.
@@ -766,6 +779,7 @@ class Lock(unittest.TestCase):
         rows = {json.loads(line)["name"]: json.loads(line) for line in s.stdout.splitlines()}
         self.assertEqual((rows["gates.b1"]["pid"], rows["gates.b1"]["burst"], rows["gates.1"]["burst"]),
                          (me, True, False))
+        self.assertEqual(rows["gates.b1"]["tsc_pids"], [])
         self.assertRegex(t.stdout, r"gates\.b1 .*alive  burst\n")
         self.assertEqual(rel.returncode, 0, rel.stderr)
         self.assertTrue(rel.stdout.startswith("released: gates "), rel.stdout)

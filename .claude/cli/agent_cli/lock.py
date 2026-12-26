@@ -82,7 +82,7 @@ def register(sub):
                         "then the type checkers running, which count against the gates slots",
                         ["agent-cli lock status", "agent-cli lock status gates --json"])
     p.add_argument("name", nargs="?")
-    p.add_argument("--json", action="store_true", help="one JSON object per lock")
+    p.add_argument("--json", action="store_true", help="one JSON object per lock (gates: with tsc_pids)")
     p.set_defaults(func=status)
 
 
@@ -145,8 +145,8 @@ def tsc_pids():
         return []
     scripts, natives = {}, {}  # pid: parent pid
     for line in out.splitlines():
-        pid, ppid, *cmd = line.split()
-        if not cmd or "--lsp" in cmd:
+        pid, ppid, *cmd = line.split() + ["", ""]  # padded: a line without a command is skipped, not a crash
+        if not (pid.isdigit() and ppid.isdigit()) or "--lsp" in cmd:
             continue
         if not planted and TSC_NATIVE.search(cmd[0]):
             natives[int(pid)] = int(ppid)
@@ -392,6 +392,8 @@ def status(a):
     if a.name and not rows:
         core.out(a, {"name": a.name, "status": "not-held", **({"tsc_pids": busy} if a.name in TSC_GATED else {})},
                  f"not held: {a.name}")
+    elif a.json and not a.name and busy and not any("tsc_pids" in r for r in rows):
+        core.out(a, {"name": "gates", "status": "not-held", "tsc_pids": busy}, "")
     elif not rows and not a.json:
         print("no locks")
     if busy and not a.json and (not a.name or a.name in TSC_GATED):
