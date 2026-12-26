@@ -67,7 +67,7 @@ class RunCheck(unittest.TestCase):
         g("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "x")
         g("update-ref", "refs/remotes/origin/main", "HEAD")
         self.env = dict(os.environ, PATH=f"{self.tmp / 'bin'}:{os.environ['PATH']}", FAKE_BD_DIR=str(self.tmp),
-                        OLD=OLD, HOME=str(self.tmp))
+                        OLD=OLD, HOME=str(self.tmp), PYTHONDONTWRITEBYTECODE="1")
         for k in ("RUN_CHECK_STATE", "RUN_CHECK_ITEM", "RUN_CHECK_ACCEPT", "RUN_CHECK_ROUTE", "RUN_CHECK_DIR", "BD_NEEDS", "RUN_CHECK_SPEND_LIMIT", "RUN_CHECK_WARN"):
             self.env.pop(k, None)
 

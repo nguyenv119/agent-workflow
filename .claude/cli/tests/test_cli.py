@@ -1,9 +1,11 @@
 """Tests for agent-cli's help, exit codes, `self`, `lib`, `eval lib` and the core helpers project CLIs import."""
 import argparse
+import importlib.util
 import io
 import json
 import os
 import re
+import resource
 import shutil
 import sys
 import tempfile
@@ -403,10 +405,10 @@ class LinkedClaudeDirs(TmpCase):
 class SavedBytecode(HookCase):
     """The launcher keeps compiled files in ~/.cache/agent-cli/pycache (HOME is a temp dir here)."""
 
-    def call(self, home):
+    def call(self, home, **env):
         """`hook pretooluse` on a hand-typed worktree add, with bytecode saving on (the test default is off)."""
         return self.hook(bash_event("git worktree add ../x -b y"),
-                         env={"HOME": str(home), "PYTHONDONTWRITEBYTECODE": None})
+                         env={"HOME": str(home), "PYTHONDONTWRITEBYTECODE": None, **env})
 
     def test_compiled_files_land_in_the_home_cache_not_the_project(self):
         """Every tool call starts agent-cli, so its compiled files must be saved or each start pays for compiling
@@ -431,6 +433,39 @@ class SavedBytecode(HookCase):
         self.assertEqual(want["permissionDecision"], "deny")
         self.assertEqual((self.decision(r), r.stderr), (want, ""))
         self.assertEqual(list((self.p / ".claude").rglob("__pycache__")), [])
+
+    @unittest.skipIf(os.geteuid() == 0, "root can write to a read-only folder")
+    def test_read_only_cache_leaves_pythons_own_compiled_library_in_use(self):
+        """With a cache folder that exists but takes no files (read-only mount), a start must not get slower than
+        with no cache at all: redirecting there would recompile python's own library on every tool call."""
+        # GIVEN an empty read-only cache folder, and python's own compiled argparse
+        cache = self.tmp / "home/.cache/agent-cli/pycache"
+        cache.mkdir(parents=True)
+        cache.chmod(0o555)
+        compiled = importlib.util.cache_from_source(argparse.__file__)
+        if not os.path.exists(compiled):
+            self.skipTest("this python ships no compiled library")
+        # WHEN the hook runs, naming each file it loads
+        r = self.call(self.tmp / "home", PYTHONVERBOSE="1")
+        # THEN it still denies, and argparse came from python's own compiled file
+        self.assertEqual(self.decision(r)["permissionDecision"], "deny")
+        self.assertIn(f"code object from '{compiled}'", r.stderr)
+
+    def test_full_disk_leaves_no_broken_compiled_file(self):
+        """Python renames a half-written compiled file into place when the disk is full; every later start would
+        then crash on it and drop every deny until someone deletes the cache."""
+        # GIVEN a first call whose files are cut off at 8 KB
+        soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (8192, hard))
+        try:
+            first = self.call(self.tmp / "home")
+        finally:
+            resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
+        # WHEN the hook runs again with room to write
+        r = self.call(self.tmp / "home")
+        # THEN both calls deny, with nothing on stderr
+        self.assertEqual(self.decision(first)["permissionDecision"], "deny")
+        self.assertEqual((self.decision(r), r.stderr), (self.decision(first), ""))
 
     def test_edited_module_is_used_on_the_next_call(self):
         """An updated harness must take effect at once: a stale compiled copy would keep running the old rules."""

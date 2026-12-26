@@ -5,7 +5,25 @@ import sys
 if sys.version_info < (3, 9):
     sys.stderr.write("agent-cli: needs Python 3.9 or newer, this is %d.%d\n" % sys.version_info[:2])
     sys.exit(3)
+import importlib.machinery  # noqa: E402
 import os  # noqa: E402
+
+
+def save_whole(self, path, data, **_):
+    """Python's own writer renames a cut-off file into place when the disk is full, and every later start crashes
+    on it. A buffered write raises instead, before the rename."""
+    tmp = "%s.%d" % (path, os.getpid())
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
 
 # Save compiled files in the home cache, never as a __pycache__ in a project's .claude/. The prefix also hides
 # python's own compiled stdlib, so set it only when files can be saved: else every start recompiles the stdlib too.
@@ -15,8 +33,12 @@ if not sys.dont_write_bytecode:
     pycache = os.path.expanduser("~/.cache/agent-cli/pycache")
     try:
         os.makedirs(pycache, exist_ok=True)
-        sys.pycache_prefix = pycache
     except OSError:
+        pass
+    if os.access(pycache, os.W_OK):  # an existing folder can be read-only
+        sys.pycache_prefix = pycache
+        importlib.machinery.SourceFileLoader.set_data = save_whole
+    else:
         sys.dont_write_bytecode = True
 
 # Follow links to this file (a `self install` shim in any bin dir), but not dir links above it: a project
