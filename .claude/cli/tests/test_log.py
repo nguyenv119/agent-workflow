@@ -2,14 +2,13 @@
 import argparse
 import io
 import json
-import os
 import re
 import subprocess
 import sys
 import unittest
 from contextlib import redirect_stdout
 
-from helpers import CLAUDE, CLEAN, TmpCase, agent_cli, make_project
+from helpers import CLAUDE, TmpCase, agent_cli, clean_env, make_project
 
 sys.path.insert(0, str(CLAUDE / "cli"))
 from agent_cli import log  # noqa: E402
@@ -110,12 +109,11 @@ class Log(TmpCase):
     def test_twenty_parallel_appends_give_twenty_intact_rows(self):
         """Concurrent appenders never interleave or lose a row, and each gets its own row number."""
         # GIVEN one new file and a clean environment
-        env = {k: v for k, v in os.environ.items() if k not in CLEAN}
         # WHEN 20 appenders run at once
         procs = [subprocess.Popen([sys.executable, str(self.p / ".claude/bin/agent-cli"), "log", "append",
                                    str(self.f), "--phase", "iter-1", "--action", f"lane {i}", "--result", "pass",
                                    "--note", "x" * 3000 + f"\n{i}", "--json"],
-                                  env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                                  env=clean_env(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
                  for i in range(20)]
         outs = [p.communicate() for p in procs]
         self.assertEqual([p.returncode for p in procs], [0] * 20, [e for _, e in outs])

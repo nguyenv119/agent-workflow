@@ -11,7 +11,7 @@ import time
 import unittest
 from pathlib import Path
 
-from helpers import CLAUDE, GIT, agent_cli, make_project, run
+from helpers import CLAUDE, GIT, agent_cli, clean_env, make_project, run
 
 sys.path.insert(0, str(CLAUDE / "cli"))
 from agent_cli import eval_cmd, hook_rules  # noqa: E402
@@ -744,10 +744,8 @@ class LockOption(EvalCase):
         # GIVEN an eval that records its pid and then sleeps
         pidfile = self.tmp / "child.pid"
         d = self.eval_dir(f'echo $$ > "{pidfile}"\nsleep 60\n', where="slow")
-        e = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_PROJECT_DIR", "AGENT_CLI_HOOKS")}
-        e.update(self.env)
         proc = subprocess.Popen([sys.executable, str(self.p / ".claude/bin/agent-cli"), "eval", "run", str(d),
-                                 "--lock", "gates"], cwd=str(self.p), env=e,
+                                 "--lock", "gates"], cwd=str(self.p), env={**clean_env(), **self.env},
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.addCleanup(lambda: proc.poll() is None and proc.kill())
         deadline = time.monotonic() + 20
