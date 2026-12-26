@@ -12,7 +12,7 @@ from pathlib import Path
 
 from unittest import mock
 
-from helpers import CLAUDE, CLEAN, agent_cli, make_project
+from helpers import CLAUDE, agent_cli, clean_env, make_project
 
 sys.path.insert(0, str(CLAUDE / "cli"))
 from agent_cli import lock  # noqa: E402
@@ -193,8 +193,7 @@ class Lock(unittest.TestCase):
 
     def race(self, n):
         """Start n acquires of `race` for n distinct live pids at once; returns [(pid, CompletedProcess-like)]."""
-        env = {k: v for k, v in os.environ.items() if k not in CLEAN}
-        env["AGENT_CLI_STATE"] = str(self.state)
+        env = {**clean_env(), "AGENT_CLI_STATE": str(self.state)}
         pids = [self.live() for _ in range(n)]
         procs = [(pid, subprocess.Popen([sys.executable, str(self.p / ".claude/bin/agent-cli"), "lock", "acquire",
                                          "race", "--pid", str(pid), "--wait", "0"], env=env, text=True,

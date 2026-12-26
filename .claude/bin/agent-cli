@@ -5,8 +5,19 @@ import sys
 if sys.version_info < (3, 9):
     sys.stderr.write("agent-cli: needs Python 3.9 or newer, this is %d.%d\n" % sys.version_info[:2])
     sys.exit(3)
-sys.dont_write_bytecode = True  # never leave __pycache__ in a project's .claude/
 import os  # noqa: E402
+
+# Save compiled files in the home cache, never as a __pycache__ in a project's .claude/. The prefix also hides
+# python's own compiled stdlib, so set it only when files can be saved: else every start recompiles the stdlib too.
+# shortcut: entries are keyed by source path, so a removed checkout leaves its files (under 1 MB) behind; add a
+# cleanup when that adds up.
+if not sys.dont_write_bytecode:
+    pycache = os.path.expanduser("~/.cache/agent-cli/pycache")
+    try:
+        os.makedirs(pycache, exist_ok=True)
+        sys.pycache_prefix = pycache
+    except OSError:
+        sys.dont_write_bytecode = True
 
 # Follow links to this file (a `self install` shim in any bin dir), but not dir links above it: a project
 # whose .claude/bin links into a shared checkout keeps its own .claude/cli. A link's own dir is resolved

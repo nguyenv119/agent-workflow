@@ -1,6 +1,7 @@
 """The document and anti-slop-writing skills: they load, read the project-rules seam, stay clean of
 personal paths, and the document rules file checks this repo's own template."""
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -20,7 +21,8 @@ CLI = ROOT / ".claude/bin/agent-cli"
 
 
 def page(*args):
-    return subprocess.run([sys.executable, str(CLI), "page", *args], capture_output=True, text=True)
+    return subprocess.run([sys.executable, str(CLI), "page", *args], capture_output=True, text=True,
+                          env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})  # save nothing in the real home
 
 
 class DocumentSkills(unittest.TestCase):
