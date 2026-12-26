@@ -64,9 +64,9 @@ class FakeClock:
         self.t += s
 
 
-def run(cmd, cwd, check=True):
+def run(cmd, cwd, check=True, env=None):
     """Run cmd in cwd and return the CompletedProcess (text output captured)."""
-    return subprocess.run(cmd, cwd=cwd, check=check, text=True, capture_output=True)
+    return subprocess.run(cmd, cwd=cwd, check=check, env=env, text=True, capture_output=True)
 
 
 def make_project(root, seams=None, install=True, hooks=()):
@@ -94,9 +94,15 @@ def make_project(root, seams=None, install=True, hooks=()):
     return root
 
 
+def clean_env():
+    """os.environ without CLEAN, for a child agent-cli that saves no bytecode: every temp project would leave a
+    dead copy in the real ~/.cache/agent-cli/pycache."""
+    return {**{k: v for k, v in os.environ.items() if k not in CLEAN}, "PYTHONDONTWRITEBYTECODE": "1"}
+
+
 def agent_cli(project, *args, stdin=None, env=None, cwd=None):
-    """Run project's installed agent-cli; env adds to (or with None values removes from) a clean os.environ."""
-    e = {k: v for k, v in os.environ.items() if k not in CLEAN}
+    """Run project's installed agent-cli; env adds to (or with None values removes from) clean_env()."""
+    e = clean_env()
     for k, v in (env or {}).items():
         if v is None:
             e.pop(k, None)

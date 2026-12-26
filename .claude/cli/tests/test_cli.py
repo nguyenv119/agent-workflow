@@ -1,9 +1,11 @@
 """Tests for agent-cli's help, exit codes, `self`, `lib`, `eval lib` and the core helpers project CLIs import."""
 import argparse
+import importlib.util
 import io
 import json
 import os
 import re
+import resource
 import shutil
 import sys
 import tempfile
@@ -12,7 +14,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-from helpers import CLAUDE, GIT, TmpCase, agent_cli, make_project, run
+from helpers import CLAUDE, GIT, HookCase, TmpCase, agent_cli, bash_event, clean_env, make_project, run
 
 sys.path.insert(0, str(CLAUDE / "cli"))
 from agent_cli import core, main  # noqa: E402
@@ -382,7 +384,7 @@ class LinkedClaudeDirs(TmpCase):
         for shim in (bindir / "agent-cli", self.tmp / "dotbin" / "agent-cli"):
             with self.subTest(shim=shim):
                 # WHEN lib path runs through the link
-                r = run([sys.executable, str(shim), "lib", "path"], self.away)
+                r = run([sys.executable, str(shim), "lib", "path"], self.away, env=clean_env())
                 # THEN it answers from the project, not the harness
                 self.assertEqual(r.stdout.strip(), str(self.proj / ".claude/cli"), r.stderr)
 
@@ -398,6 +400,83 @@ class LinkedClaudeDirs(TmpCase):
         # THEN it answers from the harness's cli dir
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.strip(), str(self.harness / ".claude/cli"))
+
+
+class SavedBytecode(HookCase):
+    """The launcher keeps compiled files in ~/.cache/agent-cli/pycache (HOME is a temp dir here)."""
+
+    def call(self, home, **env):
+        """`hook pretooluse` on a hand-typed worktree add, with bytecode saving on (the test default is off)."""
+        return self.hook(bash_event("git worktree add ../x -b y"),
+                         env={"HOME": str(home), "PYTHONDONTWRITEBYTECODE": None, **env})
+
+    def test_compiled_files_land_in_the_home_cache_not_the_project(self):
+        """Every tool call starts agent-cli, so its compiled files must be saved or each start pays for compiling
+        them; saved beside the source they would litter every project's .claude/ with __pycache__."""
+        # GIVEN an empty home
+        home = self.tmp / "home"
+        # WHEN the hook runs
+        self.decision(self.call(home))
+        # THEN our compiled modules are in the home cache and the project has no __pycache__
+        self.assertTrue(list((home / ".cache/agent-cli/pycache").rglob("agent_cli/main.*.pyc")))
+        self.assertEqual(list((self.p / ".claude").rglob("__pycache__")), [])
+
+    def test_unwritable_home_gives_the_same_answer(self):
+        """A read-only or missing home (sandbox, container) must not break the hook: a crash there would drop
+        every deny. The home sits under a regular file, so not even root can create it."""
+        # GIVEN the answer with a normal home, and a home that cannot exist
+        want = self.decision(self.call(self.tmp / "home"))
+        (self.tmp / "file").write_text("")
+        # WHEN the hook runs with that home
+        r = self.call(self.tmp / "file/home")
+        # THEN the same deny comes back, nothing on stderr and nothing compiled into the project
+        self.assertEqual(want["permissionDecision"], "deny")
+        self.assertEqual((self.decision(r), r.stderr), (want, ""))
+        self.assertEqual(list((self.p / ".claude").rglob("__pycache__")), [])
+
+    @unittest.skipIf(os.geteuid() == 0, "root can write to a read-only folder")
+    def test_read_only_cache_leaves_pythons_own_compiled_library_in_use(self):
+        """With a cache folder that exists but takes no files (read-only mount), a start must not get slower than
+        with no cache at all: redirecting there would recompile python's own library on every tool call."""
+        # GIVEN an empty read-only cache folder, and python's own compiled argparse
+        cache = self.tmp / "home/.cache/agent-cli/pycache"
+        cache.mkdir(parents=True)
+        cache.chmod(0o555)
+        compiled = importlib.util.cache_from_source(argparse.__file__)
+        if not os.path.exists(compiled):
+            self.skipTest("this python ships no compiled library")
+        # WHEN the hook runs, naming each file it loads
+        r = self.call(self.tmp / "home", PYTHONVERBOSE="1")
+        # THEN it still denies, and argparse came from python's own compiled file
+        self.assertEqual(self.decision(r)["permissionDecision"], "deny")
+        self.assertIn(f"code object from '{compiled}'", r.stderr)
+
+    def test_full_disk_leaves_no_broken_compiled_file(self):
+        """Python renames a half-written compiled file into place when the disk is full; every later start would
+        then crash on it and drop every deny until someone deletes the cache."""
+        # GIVEN a first call whose files are cut off at 8 KB
+        soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (8192, hard))
+        try:
+            first = self.call(self.tmp / "home")
+        finally:
+            resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
+        # WHEN the hook runs again with room to write
+        r = self.call(self.tmp / "home")
+        # THEN both calls deny, with nothing on stderr
+        self.assertEqual(self.decision(first)["permissionDecision"], "deny")
+        self.assertEqual((self.decision(r), r.stderr), (self.decision(first), ""))
+
+    def test_edited_module_is_used_on_the_next_call(self):
+        """An updated harness must take effect at once: a stale compiled copy would keep running the old rules."""
+        # GIVEN a warm cache
+        self.call(self.tmp / "home")
+        # WHEN a module is edited and the hook runs again
+        with open(self.p / ".claude/cli/agent_cli/main.py", "a") as f:
+            f.write("\n\ndef main():\n    print('edited')\n")
+        r = self.call(self.tmp / "home")
+        # THEN the edited code ran
+        self.assertEqual(r.stdout, "edited\n")
 
 
 class SelfInstall(TmpCase):
@@ -424,7 +503,7 @@ class SelfInstall(TmpCase):
         bindir.mkdir()
         agent_cli(p, "self", "install", "--bin-dir", str(bindir))
         # WHEN run through the link
-        r = run([sys.executable, str(bindir / "agent-cli"), "lib", "path"], self.tmp)
+        r = run([sys.executable, str(bindir / "agent-cli"), "lib", "path"], self.tmp, env=clean_env())
         # THEN it answers from the real install
         self.assertEqual(r.stdout.strip(), str(p / ".claude/cli"))
 
