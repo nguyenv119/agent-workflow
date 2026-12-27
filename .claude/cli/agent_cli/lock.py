@@ -1,8 +1,9 @@
 """`agent-cli lock`: a named mutex in a state dir that reaps a lock whose holder died or ran past its cap.
 With --slots N it is a semaphore: N lock dirs <name>.1 .. <name>.N, and acquire takes the first free one.
-The gates lock also counts running type checkers (typescript/bin/tsc processes): a holder that died leaves
-its tsc children running, so a base slot is "held" while they number >= --slots (a burst slot, below, allows
-up to --slots + B). Every caller of one lock must pass the same --slots.
+The gates lock also counts running type checkers (a <package>/bin/tsc script, or the native program TypeScript 7
+runs): a holder that died leaves its tsc children running, so a base slot is "held" while they number >= --slots
+(a burst slot, below, allows up to --slots + B). `status` shows them, in --json as tsc_pids on the gates objects.
+Every caller of one lock must pass the same --slots.
 Burst slots (gates only): AGENT_CLI_GATES_BURST=B (default 0, off) adds gates.b1..gates.bB, taken only
 while every base slot is held and the machine is quiet: 1-minute load / cores < AGENT_CLI_BURST_MAX_LOAD (0.75),
 MemAvailable >= AGENT_CLI_BURST_MIN_FREE_GB (10), the newest held slot started >= AGENT_CLI_BURST_SPACING_S (60)
@@ -77,10 +78,11 @@ def register(sub):
     p.add_argument("--dry-run", action="store_true", help="say what would happen, write nothing")
     p.add_argument("--json", action="store_true", help="one JSON object")
     p.set_defaults(func=release)
-    p = core.subcommand(ls, "status", "list locks with owner, age and whether the owner is alive",
+    p = core.subcommand(ls, "status", "list locks with owner, age and whether the owner is alive, "
+                        "then the type checkers running, which count against the gates slots",
                         ["agent-cli lock status", "agent-cli lock status gates --json"])
     p.add_argument("name", nargs="?")
-    p.add_argument("--json", action="store_true", help="one JSON object per lock")
+    p.add_argument("--json", action="store_true", help="one JSON object per lock (gates: with tsc_pids)")
     p.set_defaults(func=status)
 
 
@@ -107,8 +109,9 @@ def read(name):
         return {"pid": 0, "host": "?", "started": d.stat().st_mtime, "cap": 0, "cmdline": ""}
 
 
-TSC_GATED = {"gates"}  # lock names whose slots also count running type checkers (tsc is ~3 GB each)
-TSC_PATTERN = "typescript/bin/tsc"  # AGENT_CLI_TSC_PATTERN overrides it (tests plant a process that matches)
+TSC_GATED = {"gates"}  # lock names whose slots also count running type checkers (several GB each)
+TSC_PATTERN = "/bin/tsc"  # the script, in any package; AGENT_CLI_TSC_PATTERN overrides it (tests plant a match)
+TSC_NATIVE = re.compile(r"@typescript/typescript-[^/]+/lib/tsc$")  # TypeScript 7's program, run as argv[0]
 
 
 def alive(o):
@@ -131,19 +134,28 @@ def stale(o):
 
 
 def tsc_pids():
-    """Pids of type checkers running on this host: a process with an argument ending in typescript/bin/tsc
-    (tsserver and editors do not match). Unreadable process list: none."""
-    pat = os.environ.get("AGENT_CLI_TSC_PATTERN") or TSC_PATTERN
+    """Pids of type checkers running on this host: a process with an argument ending in /bin/tsc, or the native
+    program itself. The script and any wrapper above a native program are the same checker, so only the native pid,
+    which holds the memory, is listed. Language servers (tsserver, tsc --lsp) and editors do not match.
+    AGENT_CLI_TSC_PATTERN replaces the suffix and turns the native match off. Unreadable process list: none."""
+    planted = os.environ.get("AGENT_CLI_TSC_PATTERN")
     try:
-        out = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True, timeout=10).stdout
+        out = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True, timeout=10).stdout
     except (OSError, subprocess.SubprocessError):
         return []
-    pids = []
+    scripts, natives = {}, {}  # pid: parent pid
     for line in out.splitlines():
-        pid, _, cmd = line.strip().partition(" ")
-        if pid.isdigit() and any(t.endswith(pat) for t in cmd.split()[1:]):
-            pids.append(int(pid))
-    return pids
+        pid, ppid, *cmd = line.split() + ["", ""]  # padded: a line without a command is skipped, not a crash
+        if not (pid.isdigit() and ppid.isdigit()) or "--lsp" in cmd:
+            continue
+        if not planted and TSC_NATIVE.search(cmd[0]):
+            natives[int(pid)] = int(ppid)
+        elif any(t.endswith(planted or TSC_PATTERN) for t in cmd[1:]):
+            scripts[int(pid)] = int(ppid)
+    for ppid in natives.values():
+        while ppid in scripts:
+            ppid = scripts.pop(ppid)
+    return sorted([*scripts, *natives])
 
 
 def describe(o):
@@ -364,19 +376,25 @@ def status(a):
         names = held_names(a.name)
     else:
         names = sorted(p.name for p in root().glob("*") if p.is_dir()) if root().is_dir() else []
-    rows = []
+    rows, busy = [], tsc_pids()
     for n in names:
         o = read(n)
         if o:
             rows.append({"name": n, "status": "held", "pid": o["pid"], "host": o["host"],
                          "age_s": int(time.time() - o["started"]), "cap_s": o["cap"],
                          "alive": alive(o), "stale": stale(o),
-                         "burst": is_burst(n), "cmdline": o["cmdline"]})
+                         "burst": is_burst(n), "cmdline": o["cmdline"],
+                         **({"tsc_pids": busy} if re.sub(r"\.b?\d+$", "", n) in TSC_GATED else {})})
     for r in rows:
         core.out(a, r, f"{r['name']}  pid {r['pid']} on {r['host']}  age {r['age_s']}s  cap {r['cap_s']}s  "
                   f"{'alive' if r['alive'] else 'dead'}{'  stale' if r['stale'] else ''}"
                   f"{'  burst' if r['burst'] else ''}")
     if a.name and not rows:
-        core.out(a, {"name": a.name, "status": "not-held"}, f"not held: {a.name}")
+        core.out(a, {"name": a.name, "status": "not-held", **({"tsc_pids": busy} if a.name in TSC_GATED else {})},
+                 f"not held: {a.name}")
+    elif a.json and not a.name and busy and not any("tsc_pids" in r for r in rows):
+        core.out(a, {"name": "gates", "status": "not-held", "tsc_pids": busy}, "")
     elif not rows and not a.json:
         print("no locks")
+    if busy and not a.json and (not a.name or a.name in TSC_GATED):
+        print(f"gates  type checkers running: {len(busy)} (pid {', '.join(map(str, busy))})")
