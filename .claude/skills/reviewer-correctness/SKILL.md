@@ -79,7 +79,7 @@ COMMANDS:
 <one per line, from the Quality Gates / Verification table in this project's CLAUDE.md>
 ```
 
-**Scope - run-once - don't set your own worker count.** Scope every gate to the changed package(s) + their dependents, never the whole repo - the full suite is CI's job on push. Run the gate **once**, synchronously (`run_in_background: false`); if nudged while a run is pending, report its result rather than starting a second. Do **not** add a per-command parallelism flag: other agents may be running their own gates on the same machine concurrently, so the worker cap belongs in a machine-wide setting (an environment variable, e.g. `VITEST_MAX_WORKERS` for vitest), not in a flag each agent has to remember - command-rewriting hooks can silently drop appended flags.
+**Scope - run-once - don't set your own worker count.** Scope every gate to the changed package(s) + their dependents, never the whole repo - the full suite is CI's job on push. Where the project says that the checks on the pull request run the whole suites, run here only the tests the change can reach, types and lint; those checks are then the test gate. Run the gate **once**, synchronously (`run_in_background: false`); if nudged while a run is pending, report its result rather than starting a second. Do **not** add a per-command parallelism flag: other agents may be running their own gates on the same machine concurrently, so the worker cap belongs in a machine-wide setting (an environment variable, e.g. `VITEST_MAX_WORKERS` for vitest), not in a flag each agent has to remember - command-rewriting hooks can silently drop appended flags.
 
 If any gate fails, note the specific failures.
 
