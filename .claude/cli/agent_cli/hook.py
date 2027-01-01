@@ -250,6 +250,7 @@ def pretooluse():
             return _deny(message(deny[0]))
         # warn rules and the repeat warning are both delivered: the pointer rules fire on many chains
         # (any `sleep 20+`) and would otherwise mute every other step
+        hits = [r for r in hits if _first_time(r, data)]
         hits += [r for r in [_repeat_rule(command, data)] if r]
         if hits:
             print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
@@ -261,6 +262,31 @@ def pretooluse():
 def _deny(reason):
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                              "permissionDecisionReason": reason}}))
+
+
+# Pointers to a shorter command: the typed command works too, so each agent hears each pointer once.
+# piped-wait is not here: it hides a failed wait, so it is said every time.
+ONCE = frozenset(("hand-sleep-poll", "hand-bare-sleep", "hand-pr-status", "hand-worktree-list-rm"))
+
+
+def _first_time(rule, data):
+    """False when this agent already got this ONCE pointer in this session. No session id, or a store that cannot be
+    read or written: True, so the pointer is said again."""
+    session = SESSION_CHARS.sub("_", str(data.get("session_id") or ""))[:128]
+    if rule["id"] not in ONCE or not session:
+        return True
+    try:
+        from . import record
+        warned = record.store_dir() / "warned"
+        f = warned / f"{session}.pointers.txt"  # apart from <session>.txt, whose lines count toward REPEAT_CAP
+        mark = json.dumps([str(data.get("agent_id") or ""), rule["id"]])
+        if f.is_file() and mark in f.read_text(encoding="utf-8", errors="replace").splitlines():
+            return False
+        warned.mkdir(mode=0o700, parents=True, exist_ok=True)
+        record.append_line(f, mark)
+    except OSError:
+        pass
+    return True
 
 
 REPEAT_ID = "repeated-shape"
