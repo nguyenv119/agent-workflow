@@ -19,7 +19,7 @@ Before writing a script for a chore (worktree, PR checks, waiting, locks, eval v
 
 `/plan` explores the codebase, discusses tradeoffs with you, files beads issues, and runs an architectural plan review. Use it before `/work` for new epics.
 
-`/work` triages the work, creates per-bead worktrees and branches, runs automated reviews with injected standards checklists, pushes branches, and auto-creates a PR for each bead. Dependent beads are blocked until their blockers are merged and closed. A PreToolUse hook enforces that reviewers receive their standards content — the coordinator cannot skip this step. On a harness PR, the coordinator starts the laptop canary (`agent-cli harness canary --pr <n>`) by the rule in `/pr` step 8 (status missing, or a pending one over 2 hours old); a cloud session leaves the PR waiting for a laptop run.
+`/work` triages the work, creates per-bead worktrees and branches, runs automated reviews with injected standards checklists, pushes branches, and auto-creates a PR for each bead. A dependent bead starts once its blockers are merged and closed, or, where the project's rules allow stacking, on a blocker's built branch; PRs then merge in base order. A PreToolUse hook enforces that reviewers receive their standards content — the coordinator cannot skip this step. On a harness PR, the coordinator starts the laptop canary (`agent-cli harness canary --pr <n>`) by the rule in `/pr` step 8 (status missing, or a pending one over 2 hours old); a cloud session leaves the PR waiting for a laptop run.
 
 `/pr` regenerates or updates the PR summary for a branch. Since the coordinator auto-creates PRs, use this when you want to refresh the summary after additional commits. It is idempotent — safe to run multiple times.
 
@@ -207,7 +207,7 @@ This command will ask for your DoltHub remote path (e.g., `owner/database-name`)
 Two Claude Code hooks in `.claude/hooks/` handle sync automatically:
 
 - **`bd-dolt-pull.sh`** (PreToolUse): Runs `dolt pull origin main` before every `bd` command, so the agent always reads the latest issues.
-- **`bd-dolt-push.sh`** (PostToolUse): Runs `dolt push origin main` after any `bd` write command (`create`, `update`, `close`, etc.), so changes propagate immediately.
+- **`bd-dolt-push.sh`** (PostToolUse): Publishes the list after a `bd` write command (`create`, `update`, `close`, etc.). The shipped hook runs `dolt push origin main` at once; a project can replace it with one that pushes in the background or leaves it to a scheduled sync.
 
 Both hooks **no-op when no remote is configured** — local-only projects are unaffected. Network errors are non-fatal; the hooks always exit 0 so a connectivity issue never blocks agent work.
 

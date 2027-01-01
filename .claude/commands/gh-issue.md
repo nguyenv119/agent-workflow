@@ -20,7 +20,7 @@ Use priority 1 for bugs, 2 for features/tasks unless the issue indicates urgency
 
 ## 3. Implement
 
-Follow the coordinator workflow below. The coordinator will triage the work, create branches, run reviews, and push the branches for human review.
+Follow the coordinator workflow below. The coordinator will triage the work, create branches, run reviews, push the branches, and open the PRs. Who merges is the project's merge rule in the coordinator skill.
 
 ## 4. PR Must Reference the GitHub Issue
 

@@ -164,7 +164,9 @@ fixes won't have one; don't invent a requirement the bead doesn't carry.
 
 Push and open the PR exactly like coordinator does (same branch/PR
 mechanics — derive repo from `git remote get-url origin`, `gh pr create` /
-`gh pr edit`). Never merge, never push to main.
+`gh pr edit`). Never push to main. Who merges, and when, is the project's merge
+rule in the coordinator skill and `.claude/project-rules.md`; this skill adds no
+hold of its own.
 
 Final verdict only, plain language, a few sentences — no review-guide
 construction, no field-by-field dump:
