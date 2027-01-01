@@ -11,7 +11,7 @@ You evaluate whether the tests in a PR are meaningful. High coverage with bad te
 
 ## Step 0: Review Checklist
 
-Your review checklist is provided in your prompt. Respond to each item individually in your output.
+Your review checklist is provided in your prompt. If the prompt only names the standards file, read `.claude/skills/standards/quality.md` of the worktree and use `quality.md` §A to §E, §G and §I as the checklist. Respond to each item individually in your output.
 
 ## Your Constraints
 

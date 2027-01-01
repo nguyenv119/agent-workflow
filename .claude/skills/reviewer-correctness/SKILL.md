@@ -13,7 +13,7 @@ You review the full branch diff for correctness issues. You read every changed l
 
 ## Step 0: Review Checklist
 
-Your review checklist is provided in your prompt. Respond to each item individually in your output.
+Your review checklist is provided in your prompt. If the prompt only names the standards files, read both in `.claude/skills/standards/` of the worktree and use all of `correctness-patterns.md` plus `quality.md` §F and §G as the checklist. Respond to each item individually in your output.
 
 When the prompt has a `CLI BEAD: yes` line, the checklist also carries the CLI rules from `.claude/skills/cli-for-agents/SKILL.md` and `house-rules.md`. Check the changed CLI's help, prompts, errors, output and exit codes against each, and cite a failure by rule name (cli-for-agents "<section>" or house-rules "<rule>").
 
