@@ -175,7 +175,7 @@ Mocks and unit tests are the **fast CI gate**: they prove the code is shaped rig
 
 Why this is its own rule: a mock returns whatever you told it to. A mock-injected embedder test passes even if the model id, API auth, `inputType`, and dimensionality are all wrong. *Lived example:* a local `db:verify` reported "no drift" and every unit test was green, while CI's from-zero migrate — the real check — failed on the same change.
 
-1. **Every bead carries a `## Real acceptance` check.** The planner emits it; the coordinator runs it before the approval gate and puts its output in the `BEAD COMPLETE` block.
+1. **Every bead carries a `## Real acceptance` check.** The planner emits it; the coordinator runs it before the PR can merge and puts its output in the `BEAD COMPLETE` block.
 2. **Mocks gate CI; reality gates "done."** Keep both — never let a green mock suite stand in for the real check.
 3. **Migrations/schema:** "verified" means **applied from a blank / from-zero DB on real Postgres** (CI `migration-check` + the preview deploy migrate), NOT a local `db:verify` on a branch that already has the migration applied — a self-check on already-migrated state cannot see a duplicate/ordering bug.
 4. If reality genuinely cannot be exercised for a change, **say so explicitly** and name the closest real proxy — don't silently fall back to "unit tests pass."
