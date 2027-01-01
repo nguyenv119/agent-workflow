@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # PreToolUse hook: enforce that reviewer subagents are spawned with SKILL.md
-# and injected checklist content (verified by content signatures).
+# and their review standards: the file's path, or its content pasted in.
 #
 # Claude Code fires this hook before every Agent tool call. The hook:
 #   1. Exits immediately for non-Agent calls (matcher handles this, but guard anyway).
 #   2. Checks if the ROLE: line identifies a reviewer spawn.
 #   3. If it is a reviewer spawn, verifies the prompt includes:
 #      - A SKILL.md reference (so the reviewer reads its canonical process)
-#      - Content signatures matching the reviewer type (verifies the coordinator
-#        actually injected checklist content, not just mentioned file paths)
+#      - The path of the standards file of that reviewer type (the reviewer reads
+#        it itself), or content signatures that show it was pasted in
 #      - For a prompt with a `CLI BEAD: yes` line, the cli-for-agents rules too
 #        (HOUSE_RULES_SIG and one of CLI_SKILL_HEADINGS, below)
 #   4. Exits non-zero with a message if any is missing — blocking the call.
@@ -57,10 +57,9 @@ if ! printf '%s' "$PROMPT" | grep -qE '\.claude/skills/reviewer-[a-z]+/SKILL\.md
   MISSING="SKILL.md reference (e.g., 'SKILL: Read and follow .claude/skills/reviewer-correctness/SKILL.md')"
 fi
 
-# Check 2: Content signature verification — verify the coordinator injected actual
-# checklist content, not just mentioned file paths.
+# Check 2: the standards — the path of this reviewer's file, or its content.
 #
-# Strategy: read the standards files from disk to build the set of expected section
+# For pasted content: read the standards files from disk to build the set of expected section
 # headers, then count how many appear in the prompt. Require a threshold match.
 # This is resilient to minor wording changes while still catching absent content.
 
@@ -139,8 +138,11 @@ for sig in "${EXPECTED_SIGS[@]}"; do
 done
 
 TOTAL="${#EXPECTED_SIGS[@]}"
-if [[ $FOUND -lt $THRESHOLD ]]; then
-  SIG_MSG="checklist content ($FOUND/$TOTAL signatures found; need $THRESHOLD)"
+# The path is enough: each reviewer SKILL.md says which sections to read there.
+STANDARDS="correctness-patterns"
+[[ "$REVIEWER_TYPE" == "tests" ]] && STANDARDS="quality"
+if [[ $FOUND -lt $THRESHOLD ]] && ! printf '%s' "$PROMPT" | grep -qE "skills/standards/$STANDARDS\.md"; then
+  SIG_MSG="the path .claude/skills/standards/$STANDARDS.md, or its content ($FOUND/$TOTAL signatures found; need $THRESHOLD)"
   if [[ -n "$MISSING" ]]; then
     MISSING="$MISSING; $SIG_MSG"
   else
@@ -178,13 +180,13 @@ Missing: $MISSING
 
 Reviewer subagents MUST be spawned with:
 1. SKILL: Read and follow .claude/skills/reviewer-<type>/SKILL.md
-2. Injected checklist content — the coordinator must read the standards files
-   and inject relevant sections directly into the reviewer prompt.
+2. The path of its standards file: .claude/skills/standards/correctness-patterns.md
+   (correctness, architecture) or .claude/skills/standards/quality.md (tests).
+   The relevant sections pasted into the prompt count too.
 3. For a prompt marked CLI BEAD: yes, the cli-for-agents checklist items: one per
    section of .claude/skills/cli-for-agents/SKILL.md plus the three house rules.
 
-The hook verifies content signatures (section headers) are present in the prompt,
-not just file path references. See .claude/skills/coordinator/SKILL.md § 4a
+See .claude/skills/coordinator/SKILL.md § 4a
 for the correct spawn templates.
 EOF
   exit 2

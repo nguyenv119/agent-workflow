@@ -37,6 +37,30 @@ def run_hook(payload):
 
 
 @unittest.skipUnless(shutil.which("jq"), "the hook needs jq")
+class StandardsByPathOrByText(unittest.TestCase):
+    def prompt(self, role, *lines, skill=True):
+        kind = role.split()[0].lower().replace("test", "tests")
+        head = [f"ROLE: {role} Reviewer"] + [f"SKILL: Read and follow .claude/skills/reviewer-{kind}/SKILL.md"] * skill
+        return json.dumps({"tool_name": "Agent", "tool_input": {"prompt": "\n".join([*head, *lines, "WORKTREE: /tmp/wt"])}})
+
+    def test_a_reviewer_told_which_standards_file_to_read_starts(self):
+        """The path alone is enough: the reviewer reads the file itself, so nothing has to be pasted."""
+        for role, name in (("Correctness", "correctness-patterns"), ("Test Quality", "quality"), ("Architecture", "correctness-patterns")):
+            with self.subTest(role=role):
+                r = run_hook(self.prompt(role, f"- .claude/skills/standards/{name}.md"))
+                self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_a_reviewer_without_its_standards_or_its_skill_is_blocked(self):
+        """No standards, another reviewer's file only, or no SKILL.md: each is a review without its checklist."""
+        path = "- .claude/skills/standards/correctness-patterns.md"
+        for name, payload in (("nothing", self.prompt("Correctness")), ("a bare mention", self.prompt("Correctness", "follow our quality rules")),
+                              ("the file of another reviewer", self.prompt("Test Quality", path)), ("no SKILL.md", self.prompt("Correctness", path, skill=False)),
+                              ("a CLI bead without its rules", self.prompt("Correctness", path, "CLI BEAD: yes"))):
+            with self.subTest(name):
+                self.assertEqual(run_hook(payload).returncode, 2)
+
+
+@unittest.skipUnless(shutil.which("jq"), "the hook needs jq")
 class CliBeadReviewers(unittest.TestCase):
     def test_cli_bead_prompt_without_house_rules_signature_is_blocked(self):
         """A `CLI BEAD: yes` reviewer prompt with no house-rules content is blocked, naming the missing signature.
