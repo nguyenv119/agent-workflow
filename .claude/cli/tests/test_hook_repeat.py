@@ -607,5 +607,36 @@ class StepSpeed(unittest.TestCase):
         self.assertLess(min(lookup), 0.05)
 
 
+class PointerOnce(RepeatCase):
+    """A pointer to a shorter command is said once to each agent; a warning about a wrong result, and a deny, every time."""
+
+    def said(self, command, session="s1", agent=None):
+        event = {"tool_name": "Bash", "tool_input": {"command": command}, "session_id": session, "cwd": str(self.p)}
+        r = agent_cli(self.p, "hook", "pretooluse", env=self.env, stdin=json.dumps({**event, **({"agent_id": agent} if agent else {})}))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)["hookSpecificOutput"] if r.stdout.strip() else {}
+
+    def test_each_pointer_comes_once_per_agent_and_session(self):
+        for command in ("gh pr view 12 --json state", "git worktree list", "sleep 60", "until test -f /tmp/done; do sleep 30; done"):
+            with self.subTest(command):
+                self.assertIn("agent-cli", self.said(command)["additionalContext"])
+                self.assertEqual(self.said(command), {})
+                self.assertIn("agent-cli", self.said(command, agent="helper")["additionalContext"])
+                self.assertIn("agent-cli", self.said(command, session="s2")["additionalContext"])
+
+    def test_a_piped_wait_and_a_deny_are_said_every_time(self):
+        for _ in range(2):
+            self.assertIn("exit", self.said("agent-cli wait --until true | tail -1")["additionalContext"])
+            self.assertEqual(self.said("while ! gh pr checks 12; do sleep 30; done")["permissionDecision"], "deny")
+
+    def test_without_a_session_or_a_store_the_pointer_still_comes(self):
+        for _ in range(2):
+            self.assertIn("additionalContext", self.said("sleep 60", session=""))
+        self.store.parent.mkdir(exist_ok=True)
+        self.store.write_text("a file where the folder should be")
+        for _ in range(2):
+            self.assertIn("additionalContext", self.said("sleep 60"))
+
+
 if __name__ == "__main__":
     unittest.main()
