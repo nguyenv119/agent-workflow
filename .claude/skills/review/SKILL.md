@@ -109,7 +109,7 @@ Run the project's quality gates (typecheck, tests) per CLAUDE.md.
    - **Test Quality Reviewer** — `.claude/skills/reviewer-tests/SKILL.md`
    - **Architecture Reviewer** — `.claude/skills/reviewer-architecture/SKILL.md`
 
-Do NOT summarize the standards from memory — extract the actual section content and format as numbered checklist items. The `enforce-reviewer-standards.sh` hook will verify content signatures are present.
+Do NOT summarize the standards from memory — extract the actual section content and format as numbered checklist items. The `enforce-reviewer-standards.sh` hook refuses a prompt with neither the path of the reviewer's standards file nor its content.
 
 If any reviewer finds issues, fix them before proceeding. Then re-run quality gates.
 
