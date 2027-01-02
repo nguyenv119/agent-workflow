@@ -87,8 +87,9 @@ The project's wt-setup hook installs deps; if the project has none, install them
 ## Step 3 — Implement
 
 Spawn a single implementer subagent (same `implementer` skill coordinator
-uses), at the parent's normal model — do not downgrade the effort/model that
-writes the code, only the review that checks it:
+uses), by the item's `helper:` label (`.claude/skills/standards/helper-models.md`)
+or, with no label, at the parent's normal model. Do not downgrade the model that
+writes the code for any other reason, only the review that checks it:
 
 ```
 ROLE: Implementer

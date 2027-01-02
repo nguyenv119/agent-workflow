@@ -115,7 +115,7 @@ This is collaborative. Do NOT silently make decisions — discuss with the user.
    ## Speed         | Layer | Limit (checked: command that shows it, what it printed) | How wide the plan runs against it | On hitting it (back off, a second copy, split the job) |
    ## Results folder   <the project's results folder>/<plan id>/   (each bead writes <plan id>/<bead id>/)
    ## Step checks   | Step (Builds line) | What it must show it did | Command(s) | Script or tool, path | What it prints | Result file |
-   ## Builds        <one line each, numbered B1, B2, ...: what it changes, which files, which Tests row it serves>
+   ## Builds        <one line each, numbered B1, B2, ...: what it changes, which files, which Tests row it serves; then `Helper: <kind>, because <few words>`>
    ```
 
    **Beliefs: the plan is the truth only if each belief was checked.** List every belief the plan rests on (from
@@ -140,6 +140,9 @@ This is collaborative. Do NOT silently make decisions — discuss with the user.
    - Each input set runs as its own background job with its own output folder, so one slow set does not hold the others.
    - Every run prints the settings and the code version (commit) it used.
    - The locked final test set is opened only by the final score, never while fixing.
+
+   **Helper: every item names the model that does it.** Read `.claude/skills/standards/helper-models.md` and answer its one question for each Builds line
+   yourself; do not ask the user. Every item gets the line `Helper: <kind>, because <few words>`.
 
    **Speed: build and test as wide as the machine allows.** One `## Speed` row per layer from step 5c. Every Builds line and test runs as wide as that table allows; a step that runs one after another, or waits on another it does not need, names why.
 
@@ -172,7 +175,7 @@ After the user approves the plan:
 
 2. Create subtasks with proper dependencies:
    ```bash
-   bd create "Subtask title" -t task --parent <epic-id> --json
+   bd create "Subtask title" -t task --parent <epic-id> -l helper:<kind> --json   # the kind of its Helper line
    ```
 
 3. Add dependencies between tasks:
@@ -183,6 +186,7 @@ After the user approves the plan:
 **Each subtask MUST be self-contained** (per AGENTS.md rules):
 - **Summary**: What and why in 1-2 sentences
 - **Files to modify**: Exact paths (with line numbers if relevant)
+- **Helper**: its `Helper: <kind>, because <few words>` line from the plan; the same kind goes on as the label `helper:<kind>`
 - **Test scaffolding pointer**: name the package's shared test-helper location (quality.md §I table) the implementer must import from — and never plan a consolidation that violates §I's owner rule (call sites must get shorter or vanish into a global setup file)
 - **Implementation steps**: Numbered, specific actions
 - **Example**: Show before → after transformation when applicable
@@ -251,6 +255,7 @@ Format, exactly:
    - Check: <one sentence: what its step check prints and where the result lands>
    - Why: <one sentence: the need it answers, pointing at the verified fact that showed the gap>
    - Without it: <one sentence: what concretely goes wrong or stays manual>
+   - Helper: <kind, and why in a few words>
 2. ...
 ```
 
