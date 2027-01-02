@@ -106,6 +106,16 @@ class Run(EvalCase):
         # THEN NO_SENTINEL and exit 1
         self.assertEqual((r.returncode, out["verdict"]), (1, "NO_SENTINEL"))
 
+    def test_a_check_that_tees_to_stderr_keeps_its_last_line(self):
+        """`tee /dev/stderr` opens the output file again from its start. If later output then overwrites it in place,
+        a winning check reads as NO_SENTINEL and its step can never close."""
+        # GIVEN a check whose stderr is its stdout and that tees a line longer than the sentinel
+        d = self.eval_dir(f"exec 2>&1\necho {'x' * 80} | tee /dev/stderr | grep -q x\necho '{SENTINEL}'\n")
+        # WHEN it runs
+        r, out = self.run_json(d)
+        # THEN the sentinel is still the last line
+        self.assertEqual((r.returncode, out["verdict"]), (0, "WIN"), out)
+
     def test_sentinel_not_on_the_last_line_is_no_sentinel(self):
         """The sentinel must be the last non-empty stdout line; output after it means the eval kept going."""
         # GIVEN an eval printing the sentinel, then more output, exit 0

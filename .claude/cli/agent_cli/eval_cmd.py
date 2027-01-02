@@ -5,6 +5,7 @@ win-condition skill's dual condition); every run leaves evidence/<UTC ts>.log an
 """
 import contextlib
 import datetime
+import fcntl
 import hashlib
 import json
 import os
@@ -233,6 +234,8 @@ def execute(d, entry, argv, cap, extra_env, only=None, control=None, control_fil
     start = time.monotonic()
     error = None
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        for f in (out, err):  # append only: a check's `tee /dev/stderr` opens the file again, and later output must follow it
+            fcntl.fcntl(f, fcntl.F_SETFL, fcntl.fcntl(f, fcntl.F_GETFL) | os.O_APPEND)
         try:
             code = wait.run_capped(argv, cap, stdout=out, stderr=err, cwd=str(d), env=env)
         except OSError as e:
