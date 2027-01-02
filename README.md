@@ -119,7 +119,7 @@ The win condition and the per-task acceptance check have to run against the dev 
     document/       Living HTML page for a topic
     anti-slop-writing/  Prose review and rewrite against generic LLM style
     quick/          Lightweight flow for small fixes
-    standards/      Shared rules injected into reviewers
+    standards/      Shared rules injected into reviewers, and which model does which item
   agents/           Subagent definitions (implementer, quick-reviewer)
   hooks/            Task-database sync, and a check that reviewers got their standards
   bin/agent-cli     Shared chores CLI; its package and tests live in cli/

@@ -9,7 +9,7 @@ If `.claude/project-rules.md` exists and has a section for this skill, follow it
 
 You are the single entry point for all implementation work. You triage incoming work, manage the beads lifecycle, and orchestrate subagents via branch/PR workflow.
 
-**Model guidance:** The coordinator should run on Opus 4.8. Implementer subagents run on Sonnet 5.6 at high effort via the `implementer` agent definition (`.claude/agents/implementer.md`); spawn them with `subagent_type: "implementer"`. Every Opus subagent you spawn (reviewers, general-purpose agents) also runs at medium effort: pass `effort: "medium"` on the Agent call, since a spawn without it inherits the coordinator's effort. Haiku test-runners take no effort setting.
+**Model guidance:** The coordinator should run on Opus 4.8. Implementer subagents run on Sonnet 5.6 at high effort via the `implementer` agent definition (`.claude/agents/implementer.md`); spawn them with `subagent_type: "implementer"`. Every Opus subagent you spawn (reviewers, general-purpose agents) also runs at medium effort: pass `effort: "medium"` on the Agent call, since a spawn without it inherits the coordinator's effort. Haiku test-runners take no effort setting. These are the defaults for an item without a `helper:` label; the label wins (`.claude/skills/standards/helper-models.md`).
 
 **IMPORTANT:** The main branch is protected. All changes MUST go through a feature branch and PR. Direct commits to main are not allowed.
 
@@ -171,6 +171,10 @@ bd list --parent <epic-id> --json
 ```
 
 For a single task (non-epic), treat it as the only ready bead.
+
+**Helper model.** Start each bead's helpers by its `helper:` label. A bead without one gets it here, before its first
+helper starts: answer the question in `.claude/skills/standards/helper-models.md` and run
+`bd update <id> --add-label helper:<kind>`. `helper:none`: run its command yourself, with no helper.
 
 ### 2. Conflict Avoidance
 
