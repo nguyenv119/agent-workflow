@@ -19,7 +19,8 @@ When two kinds fit, take the one further down the table.
   pass them on the Agent call. Name the item first in the prompt (`Work item: <id>`). A helper that only runs test
   commands keeps its own small model.
 - **No label yet?** Answer the question and add the label before the first helper starts.
-- **The check failed twice?** Go one step up: change the label and note why on the item.
+- **The check failed twice?** Go one step up: `bd update <id> --remove-label helper:<old> --add-label helper:<new>`, change
+  the `Helper:` line too, and note why on the item.
 - **Never weaker only to save on the longest line.** The plan's longest chain of waiting items sets its end date, and a
   redo there costs more than the stronger model.
 - This is about the helpers that do the work, not about the model a product uses inside a run.

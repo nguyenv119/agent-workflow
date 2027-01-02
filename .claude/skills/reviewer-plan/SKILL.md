@@ -122,7 +122,7 @@ These lines remind the planner that step checks matter; the user decides which o
 - [ ] Does each bead carry its Step check and results field: its row pasted, its results subfolder spelled out in full, and the one-line note (`<headline number> - <result file path>`)? A bead missing any of the three is a HIT.
 
 #### Helper model (read `.claude/skills/standards/helper-models.md` fresh)
-- [ ] Does every item carry a `Helper: <kind>, because <few words>` line and the same kind as its `helper:` label?
+- [ ] Does every item under the epic (not the epic itself) carry a `Helper: <kind>, because <few words>` line and the same kind as its `helper:` label?
       A missing line or label is CHANGES NEEDED.
 - [ ] Ask that file's question yourself for each item: would the item's own check catch the helper's mistake? A kind too
       weak for what the check can show is CHANGES NEEDED, naming the item, the mistake that would pass and the right kind.
