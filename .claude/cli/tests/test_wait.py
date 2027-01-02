@@ -11,6 +11,7 @@ import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 from helpers import CLAUDE, FakeClock, agent_cli, make_project
 
@@ -56,6 +57,7 @@ class Wait(unittest.TestCase):
         # GIVEN a command that fails twice, then succeeds (a counter file)
         f = self.tmp / "n"
         cmd = f'n=$(cat {f} 2>/dev/null || echo 0); echo $((n+1)) > {f}; echo "try $n"; [ "$n" -ge 2 ]'
+        self.enterContext(mock.patch.object(wait, "QUICK_S", -1))  # as a call to a service: no looks in between
         # WHEN waited on every 5s
         code, rows, clock = run_wait(cmd)
         # THEN it stops on attempt 3 at 10s with the last stdout line
@@ -64,6 +66,37 @@ class Wait(unittest.TestCase):
         self.assertEqual(rows[-1], {"attempt": 3, "exit": 0, "elapsed_s": 10.0, "last": "try 2", "result": "met"})
         self.assertNotIn("result", rows[0])
         self.assertEqual(clock.sleeps, [5, 5])
+
+    def test_a_quick_command_ends_the_wait_within_a_second(self):
+        """A local look (under 0.1 s) is repeated each second between the printed attempts, so the wait ends when the
+        thing ends and not up to --every later; the looks print nothing and 2 and 3 pass through as ever."""
+        for status, result in ((0, "met"), (2, "refused"), (3, "blocked")):
+            # GIVEN a quick command that answers from its 8th run on, waited on every 30s
+            f = self.tmp / f"n{status}"
+            cmd = f'echo x >> {f}; [ $(wc -l < {f}) -ge 8 ] && exit {status}; exit 1'
+            # WHEN waited on
+            code, rows, clock = run_wait(cmd, every="30", cap="9m")
+            # THEN it ends at 7s, not at 30s, with one row for the first attempt and one for the answer, which ran once
+            with self.subTest(status=status):
+                self.assertEqual((code, [r["exit"] for r in rows]), (status, [1, status]))
+                self.assertEqual((rows[-1]["attempt"], rows[-1]["elapsed_s"], rows[-1]["result"]), (2, 7.0, result))
+                self.assertEqual(len(f.read_text().split()), 8)
+
+    def test_a_slow_command_runs_only_every_so_often(self):
+        """A status command that takes time (a call to a service) is never run between the attempts."""
+        # GIVEN a command that takes 0.2 s by the clock and never succeeds, every 30s, cap 60s
+        f, clock = self.tmp / "slow", FakeClock()
+        real = wait.attempt
+
+        def slow(cmd, timeout):
+            clock.t += 0.2
+            return real(cmd, timeout)
+        a = argparse.Namespace(until=f"echo x >> {f}; exit 1", every="30", cap="60s", json=True)
+        # WHEN waited on
+        with mock.patch.object(wait, "attempt", slow), redirect_stdout(io.StringIO()):
+            code = wait.wait(a, clock=clock, sleep=clock.sleep)
+        # THEN it ran at 0, 30 and 60 s only
+        self.assertEqual((code, len(f.read_text().split())), (4, 3))
 
     def test_refused_and_blocked_pass_through_at_once(self):
         """Exit 2 or 3 (refused / blocked, house-rules "exit-code table") stops on the first attempt with that
@@ -88,7 +121,7 @@ class Wait(unittest.TestCase):
         self.assertEqual(code, 4)
         self.assertEqual([r["elapsed_s"] for r in rows[:-1]], [0.0, 5.0, 10.0, 12.0])
         self.assertEqual(rows[-1], {"attempts": 4, "elapsed_s": 12.0, "result": "timeout"})
-        self.assertEqual(clock.sleeps, [5, 5, 2])
+        self.assertEqual(sum(clock.sleeps), 12)
 
     def test_missing_command_is_refused_at_once(self):
         """126/127 (not executable / not found) never fix themselves: refused (2) on the first attempt."""
